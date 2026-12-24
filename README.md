@@ -51,7 +51,7 @@
 
 **GitHub 仓库：** <https://github.com/Arecanronglin/hnust-study-hub>（MIT 协议 · 欢迎 Star / Issue / PR）
 
-**直接下载打包版：** [hnust-study-hub-v1.0.0.zip](https://github.com/Arecanronglin/hnust-study-hub/releases/download/v1.0.0/hnust-study-hub-v1.0.0.zip)（Release v1.0.0，约 7 MB；解压后双击 `启动.bat`）
+**直接下载打包版：** [hnust-study-hub-v1.1.0.zip](https://github.com/Arecanronglin/hnust-study-hub/releases/download/v1.1.0/hnust-study-hub-v1.1.0.zip)（Release v1.1.0，约 14 MB；解压后双击 `启动.bat`；AI 笔记需另装 faster-whisper，见 requirements）
 
 ### 从 GitHub 克隆（新电脑）
 
