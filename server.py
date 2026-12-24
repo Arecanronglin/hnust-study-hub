@@ -15,6 +15,8 @@ import asyncio
 import json
 import os
 import secrets
+import subprocess
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -24,12 +26,21 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 import chaoxing as cx
 import hnust as hn
+import hnust_connect as hc
+import yuketang as ykt
 import zhihuishu as zhs
+
+# 本地 faster-whisper 模型（放到 D:\HNUSTStudyHub\models 下可跨项目复用；没装则走默认缓存/HTTP ASR）
+NOTES_MODELS_DIR = Path(os.environ.get("HNUST_NOTES_MODELS", r"D:\HNUSTStudyHub\models"))
+if NOTES_MODELS_DIR.is_dir() and not os.environ.get("NOTES_WHISPER_DIR"):
+    os.environ["NOTES_WHISPER_DIR"] = str(NOTES_MODELS_DIR)
+import notes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -38,6 +49,7 @@ COVERS = STATIC / "covers"
 DEBUG_DIR = DATA / "debug"
 SESSION_FILE = DATA / "session.json"
 ZHS_SESSION_FILE = DATA / "zhs_session.json"
+YKT_SESSION_FILE = DATA / "ykt_session.json"
 AI_CONFIG_FILE = DATA / "ai_config.json"
 GITHUB_CACHE_FILE = DATA / "github_cache.json"
 DEMO_FILE = DATA / "demo.json"
@@ -69,6 +81,15 @@ state: dict[str, Any] = {
     "zhs_qr": None,
     "zhs_lock": None,
     "zhs_detail_cache": {},
+    # 雨课堂（App 扫码登录 + 课程列表）
+    "ykt_client": None,
+    "ykt_logged_in": False,
+    "ykt_user": None,
+    "ykt_courses": [],
+    "ykt_host": "",
+    "ykt_last_error": "",
+    "ykt_qr": None,
+    "ykt_lock": None,
     # 联系页：GitHub 主页 / 仓库（1 小时缓存）
     "github": None,
     "github_at": 0.0,
@@ -479,6 +500,103 @@ async def fetch_github(force: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 雨课堂会话
+# ---------------------------------------------------------------------------
+
+def ykt_public_state() -> dict[str, Any]:
+    return {
+        "loggedIn": bool(state.get("ykt_logged_in")),
+        "user": state.get("ykt_user"),
+        "courses": state.get("ykt_courses", []) if state.get("ykt_logged_in") else [],
+        "host": state.get("ykt_host") or "",
+        "lastError": state.get("ykt_last_error") or "",
+    }
+
+
+async def save_ykt_session() -> None:
+    client: httpx.AsyncClient = state["ykt_client"]
+    payload = {
+        "cookies": ykt.cookie_list(client),
+        "host": state.get("ykt_host") or ykt.current_host(client),
+        "user": state.get("ykt_user"),
+        "savedAt": datetime.now().isoformat(timespec="seconds"),
+    }
+    tmp = YKT_SESSION_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(YKT_SESSION_FILE)
+
+
+def _drop_ykt_session(delete_file: bool = True) -> None:
+    client = state.get("ykt_client")
+    if client is not None:
+        try:
+            client.cookies.clear()
+            for attr in ("_ykt_user", "_ykt_host", "_ykt_qr_started", "_ykt_qr_token"):
+                try:
+                    delattr(client, attr)
+                except AttributeError:
+                    pass
+        except Exception:
+            pass
+    state["ykt_logged_in"] = False
+    state["ykt_user"] = None
+    state["ykt_courses"] = []
+    state["ykt_host"] = ""
+    state["ykt_qr"] = None
+    if delete_file:
+        try:
+            YKT_SESSION_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+async def refresh_ykt(save: bool = True) -> bool:
+    client: httpx.AsyncClient = state["ykt_client"]
+    try:
+        courses = await ykt.fetch_courses(client)
+        state["ykt_courses"] = courses
+        state["ykt_logged_in"] = True
+        state["ykt_last_error"] = ""
+        state["ykt_host"] = ykt.current_host(client)
+        if not state.get("ykt_user"):
+            state["ykt_user"] = ykt.parse_user(client)
+        if save:
+            await save_ykt_session()
+        return True
+    except ykt.YktAuthError:
+        _drop_ykt_session(delete_file=True)
+        state["ykt_last_error"] = "雨课堂登录已过期，请重新扫码"
+        return False
+    except Exception as e:  # noqa: BLE001
+        state["ykt_last_error"] = f"读取雨课堂课程失败：{type(e).__name__}: {str(e)[:140]}"
+        if state.get("ykt_user"):
+            state["ykt_logged_in"] = True
+        return False
+
+
+async def load_ykt_session() -> None:
+    if not YKT_SESSION_FILE.exists():
+        return
+    try:
+        payload = json.loads(YKT_SESSION_FILE.read_text(encoding="utf-8"))
+        client: httpx.AsyncClient = state["ykt_client"]
+        host = str(payload.get("host") or "")
+        if host:
+            ykt.set_host(client, host)
+            state["ykt_host"] = host
+        for c in payload.get("cookies", []):
+            try:
+                client.cookies.set(c["name"], c["value"], domain=c.get("domain", ""), path=c.get("path", "/"))
+            except Exception:
+                continue
+        state["ykt_user"] = payload.get("user")
+        state["ykt_logged_in"] = bool(payload.get("user"))
+        await refresh_ykt(save=False)
+    except Exception:
+        _drop_ykt_session(delete_file=False)
+
+
+# ---------------------------------------------------------------------------
 # 湖南科大资讯
 # ---------------------------------------------------------------------------
 
@@ -521,6 +639,8 @@ async def lifespan(app: FastAPI):
     state["hnust_lock"] = asyncio.Lock()
     state["zhs_client"] = zhs.new_client()
     state["zhs_lock"] = asyncio.Lock()
+    state["ykt_client"] = ykt.new_client()
+    state["ykt_lock"] = asyncio.Lock()
     state["github_lock"] = asyncio.Lock()
     cached = hn.load_cache()
     if cached:
@@ -528,6 +648,7 @@ async def lifespan(app: FastAPI):
         state["hnust_at"] = 0.0
     await load_session()
     await load_zhs_session()
+    await load_ykt_session()
     warm = asyncio.create_task(ensure_hnust())
     try:
         yield
@@ -541,9 +662,29 @@ async def lifespan(app: FastAPI):
             await state["zhs_client"].aclose()
         except Exception:
             pass
+        try:
+            await state["ykt_client"].aclose()
+        except Exception:
+            pass
 
 
 app = FastAPI(title="湖科大学习台", lifespan=lifespan)
+
+# 只允许学习通 / 知到页面上的用户脚本调用本机 AI 提示接口（不开放给任意网站）
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://mooc1.chaoxing.com",
+        "https://mooc1-1.chaoxing.com",
+        "https://mooc1-2.chaoxing.com",
+        "https://mooc2-ans.chaoxing.com",
+        "https://studyvideoh5.zhihuishu.com",
+        "https://studyh5.zhihuishu.com",
+    ],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+    allow_credentials=False,
+)
 
 
 @app.middleware("http")
@@ -594,6 +735,7 @@ async def api_state():
         "semester": semester_label(),
         "lastError": state.get("last_error") or "",
         "zhs": zhs_public_state(),
+        "ykt": ykt_public_state(),
         "serverTime": datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
 
@@ -602,6 +744,51 @@ async def api_state():
 async def api_hnust(force: int = 0):
     data = await ensure_hnust(force=bool(force))
     return {"ok": True, **data}
+
+
+# ---------------------------------------------------------------------------
+# 湖科大校内系统 · 统一认证会话（独立 Edge 登录一次 → 本机会话）
+# ---------------------------------------------------------------------------
+
+@app.get("/api/hnust/connect/status")
+async def api_hnust_connect_status():
+    return {"ok": True, **hc.public_status()}
+
+
+@app.post("/api/hnust/connect")
+async def api_hnust_connect():
+    st = hc.public_status()
+    if st.get("state") == "running":
+        return {"ok": True, **st}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    hc._write_status("running", "正在打开独立 Edge 登录窗口…")
+    try:
+        subprocess.Popen(
+            [sys.executable, str(ROOT / "hnust_connect.py"), "connect", "--timeout", "300"],
+            cwd=str(ROOT),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+    except Exception as e:  # noqa: BLE001
+        hc._write_status("error", f"启动登录窗口失败：{type(e).__name__}: {str(e)[:120]}")
+        return {"ok": False, "state": "error", "message": f"启动登录窗口失败：{e}"}
+    await asyncio.sleep(0.3)
+    return {"ok": True, **hc.public_status()}
+
+
+@app.post("/api/hnust/disconnect")
+async def api_hnust_disconnect():
+    hc.clear_session()
+    return {"ok": True, **hc.public_status()}
+
+
+@app.get("/api/hnust/portal")
+async def api_hnust_portal():
+    try:
+        return await hc.fetch_portal()
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"读取门户数据失败：{type(e).__name__}: {str(e)[:120]}"}
 
 
 @app.post("/api/qr/new")
@@ -889,6 +1076,318 @@ async def api_zhs_course(course_id: str):
 
 
 # ---------------------------------------------------------------------------
+# 雨课堂（智慧教学工具）API：App 扫码登录 + 课程列表（只读）
+# ---------------------------------------------------------------------------
+
+@app.post("/api/ykt/qr/new")
+async def api_ykt_qr_new(force: bool = False):
+    async with state["ykt_lock"]:
+        qr_old = state.get("ykt_qr")
+        now = time.time()
+        if (
+            not force
+            and qr_old
+            and qr_old.get("image")
+            and not qr_old.get("done")
+            and not qr_old.get("invalid")
+            and now - qr_old.get("created", 0) < 200
+        ):
+            return {"ok": True, "id": qr_old["id"], "image": qr_old["image"], "expiresIn": qr_old.get("expiresIn", 280), "reused": True}
+        try:
+            qr = await ykt.start_qr(state["ykt_client"])
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse(
+                {"ok": False, "error": f"获取雨课堂二维码失败：{type(e).__name__} {str(e)[:120]}"},
+                status_code=502,
+            )
+        try:
+            YKT_SESSION_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
+        state["ykt_logged_in"] = False
+        state["ykt_user"] = None
+        state["ykt_courses"] = []
+        state["ykt_last_error"] = ""
+        token = secrets.token_hex(8)
+        img = qr.get("image") or qr.get("qrImage") or ""
+        state["ykt_qr"] = {
+            "id": token,
+            "qr_token": qr["token"],
+            "host": qr.get("host") or "hnust.yuketang.cn",
+            "image": img,
+            "created": time.time(),
+            "expiresIn": int(qr.get("expiresIn") or 280),
+            "done": False,
+            "result": None,
+        }
+        return {"ok": True, "id": token, "image": img, "expiresIn": int(qr.get("expiresIn") or 280), "host": qr.get("host") or ""}
+
+
+@app.get("/api/ykt/qr/status")
+async def api_ykt_qr_status(id: str = ""):
+    qr = state.get("ykt_qr")
+    if not qr or not id or qr.get("id") != id:
+        return {"ok": False, "status": "expired", "message": "二维码已失效，请刷新"}
+    if qr.get("done") and qr.get("result"):
+        return {"ok": True, "status": "success", **qr["result"]}
+    if time.time() - qr.get("created", 0) > int(qr.get("expiresIn") or 280) + 5:
+        qr["invalid"] = True
+        return {"ok": True, "status": "expired", "message": "二维码已过期，请刷新"}
+    async with state["ykt_lock"]:
+        qr = state.get("ykt_qr")
+        if not qr or qr.get("id") != id:
+            return {"ok": False, "status": "expired", "message": "二维码已失效，请刷新"}
+        if qr.get("done") and qr.get("result"):
+            return {"ok": True, "status": "success", **qr["result"]}
+        try:
+            res = await ykt.poll_qr(state["ykt_client"], qr["qr_token"], timeout=7.0, host=qr.get("host"))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": True, "status": "waiting", "message": "等待使用雨课堂 App 扫码", "detail": str(e)[:80]}
+        st = str(res.get("status") or "")
+        if st == "success":
+            state["ykt_user"] = res.get("user") or ykt.parse_user(state["ykt_client"])
+            state["ykt_host"] = ykt.current_host(state["ykt_client"])
+            state["ykt_logged_in"] = True
+            state["ykt_last_error"] = ""
+            await save_ykt_session()
+            ok = await refresh_ykt(save=True)
+            if not ok and not state.get("ykt_logged_in"):
+                qr["invalid"] = True
+                return {"ok": False, "status": "error", "message": "雨课堂登录确认成功，但读取课程失败，请刷新重试", "detail": state.get("ykt_last_error") or ""}
+            result = {
+                "loggedIn": True,
+                "user": state.get("ykt_user"),
+                "courses": ykt_public_state()["courses"],
+                "host": state.get("ykt_host") or "",
+                "lastError": state.get("ykt_last_error") or "",
+            }
+            qr["done"] = True
+            qr["result"] = result
+            return {"ok": True, "status": "success", **result}
+        if st == "totp-required":
+            qr["invalid"] = True
+            return {"ok": False, "status": "totp", "message": res.get("message") or "雨课堂要求动态码验证，请到官方网页完成", "flow": res.get("flow") or ""}
+        if st == "expired":
+            qr["invalid"] = True
+            return {"ok": True, "status": "expired", "message": res.get("message") or "二维码已过期，请刷新"}
+        if st == "scanned":
+            return {"ok": True, "status": "scanned", "message": res.get("message") or "已扫码确认，正在建立雨课堂登录态…"}
+        if st == "waiting":
+            return {"ok": True, "status": "waiting", "message": res.get("message") or "等待使用雨课堂 App 扫码"}
+        return {"ok": True, "status": "waiting", "message": res.get("message") or "等待扫码", "detail": str(res.get("code") or "")}
+
+
+@app.post("/api/ykt/logout")
+async def api_ykt_logout():
+    async with state["ykt_lock"]:
+        _drop_ykt_session(delete_file=True)
+        state["ykt_last_error"] = ""
+    return {"ok": True}
+
+
+@app.post("/api/ykt/refresh")
+async def api_ykt_refresh():
+    if not state.get("ykt_logged_in"):
+        return {"ok": False, "needLogin": True, "error": "还没有连接雨课堂"}
+    ok = await refresh_ykt(save=True)
+    return {"ok": ok, **ykt_public_state()}
+
+
+# ---------------------------------------------------------------------------
+# 学习通课程扩展：资料 / 作业 / 考试 / 通知（只读）
+# ---------------------------------------------------------------------------
+
+def _find_course(course_id: str, clazz_id: str) -> dict | None:
+    return next(
+        (
+            c
+            for c in state.get("courses", [])
+            if str(c.get("courseId")) == course_id and str(c.get("clazzId")) == clazz_id
+        ),
+        None,
+    )
+
+
+async def _course_with_detail(course_id: str, clazz_id: str) -> tuple[dict | None, dict]:
+    course = _find_course(course_id, clazz_id)
+    if not course:
+        return None, {}
+    detail = await api_course(course_id, clazz_id)
+    return course, detail
+
+
+@app.get("/api/course/{course_id}/{clazz_id}/materials")
+async def api_course_materials(course_id: str, clazz_id: str, folder: str = ""):
+    if not state.get("logged_in"):
+        return {"ok": False, "items": [], "needLogin": True, "error": "还没有登录学习通，请先扫码登录"}
+    course = _find_course(course_id, clazz_id)
+    if not course:
+        return {"ok": False, "items": [], "error": "课程不存在，可能已退课或列表已更新"}
+    data = await cx.fetch_course_data(state["client"], course, folder_id=folder or None)
+    return data
+
+
+@app.get("/api/course/{course_id}/{clazz_id}/works")
+async def api_course_works(course_id: str, clazz_id: str):
+    if not state.get("logged_in"):
+        return {"ok": False, "items": [], "needLogin": True, "error": "还没有登录学习通，请先扫码登录"}
+    course, detail = await _course_with_detail(course_id, clazz_id)
+    if not course:
+        return {"ok": False, "items": [], "error": "课程不存在，可能已退课或列表已更新"}
+    ctx = dict(course)
+    if detail.get("workEnc"):
+        ctx["workEnc"] = detail["workEnc"]
+    data = await cx.fetch_works(state["client"], ctx)
+    if not data.get("ok") and detail.get("needPromise"):
+        data["error"] = "这门课还停在《在线学习诚信承诺书》页面，签完承诺书后才能读取作业列表。"
+        data["needPromise"] = True
+    return data
+
+
+@app.get("/api/course/{course_id}/{clazz_id}/exams")
+async def api_course_exams(course_id: str, clazz_id: str):
+    if not state.get("logged_in"):
+        return {"ok": False, "items": [], "needLogin": True, "error": "还没有登录学习通，请先扫码登录"}
+    course = _find_course(course_id, clazz_id)
+    if not course:
+        return {"ok": False, "items": [], "error": "课程不存在，可能已退课或列表已更新"}
+    return await cx.fetch_exams(state["client"], course)
+
+
+@app.get("/api/course/{course_id}/{clazz_id}/notices")
+async def api_course_notices(course_id: str, clazz_id: str):
+    if not state.get("logged_in"):
+        return {"ok": False, "items": [], "needLogin": True, "error": "还没有登录学习通，请先扫码登录"}
+    course = _find_course(course_id, clazz_id)
+    if not course:
+        return {"ok": False, "items": [], "error": "课程不存在，可能已退课或列表已更新"}
+    course_notice = await cx.fetch_course_notice(state["client"], course)
+    res = await cx.fetch_notices(state["client"], max_pages=2)
+    cname = str(course.get("name") or "")
+    cid = str(course.get("courseId") or "")
+    matched: list[dict] = []
+    if res.get("ok"):
+        for it in res.get("items", []):
+            n = str(it.get("courseName") or "")
+            hit = bool(n and cname and (n in cname or cname in n))
+            if not hit:
+                for a in it.get("attachments", []):
+                    if str(a.get("courseId") or "") == cid:
+                        hit = True
+                        break
+            if hit:
+                matched.append(it)
+    out = {
+        "ok": bool(res.get("ok") or course_notice.get("ok")),
+        "courseId": cid,
+        "items": matched,
+        "courseNotice": course_notice,
+        "globalCount": len(res.get("items", [])) if res.get("ok") else 0,
+        "noticeCenterUrl": "https://notice.chaoxing.com/pc/notice/myNotice",
+        "error": "" if res.get("ok") else (res.get("error") or "通知中心读取失败"),
+    }
+    return out
+
+
+# ---------------------------------------------------------------------------
+# AI 笔记：录播/录屏 → 本地语音转写 → 结构化笔记 / 思维导图
+# ---------------------------------------------------------------------------
+
+@app.get("/api/notes/status")
+async def api_notes_status():
+    st = notes.asr_status()
+    ai = ai_public_config()
+    models_dir = Path(str(st.get("local_model_dir") or "")) if st.get("local_model_dir") else NOTES_MODELS_DIR
+    small_dir = models_dir / "small"
+    return {
+        "ok": True,
+        **st,
+        "aiConfigured": bool(ai.get("hasKey")),
+        "aiModel": ai.get("model") or "",
+        "aiProvider": ai.get("provider") or "",
+        "smallAvailable": small_dir.is_dir(),
+        "recommendedModel": "small" if small_dir.is_dir() else "base",
+    }
+
+
+@app.post("/api/notes/transcribe")
+async def api_notes_transcribe(request: Request):
+    """raw body 上传音频/视频（?filename=xxx&title=xx&course=xx），本地 faster-whisper 转写。"""
+    filename = str(request.query_params.get("filename") or "audio.bin")[:180]
+    title = str(request.query_params.get("title") or "")[:120]
+    course = str(request.query_params.get("course") or "")[:120]
+    ext = Path(filename).suffix.lower()
+    allowed = {".wav", ".mp3", ".m4a", ".mp4", ".webm", ".ogg", ".flac", ".aac", ".mov", ".mkv"}
+    if ext not in allowed:
+        return {"ok": False, "error": "不支持的文件类型；支持 wav / mp3 / m4a / mp4 / webm / ogg / flac / mov / mkv"}
+    tmp_dir = DATA / "notes_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = tmp_dir / (secrets.token_hex(8) + ext)
+    size = 0
+    too_big = False
+    try:
+        with open(tmp_path, "wb") as fh:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > 320 * 1024 * 1024:
+                    too_big = True
+                    break
+                fh.write(chunk)
+        if too_big:
+            return {"ok": False, "error": "文件超过 320MB 上限；可以切成小段或压缩后再试"}
+        if size <= 0:
+            return {"ok": False, "error": "没有收到文件内容"}
+        st = notes.asr_status()
+        models_dir = NOTES_MODELS_DIR if NOTES_MODELS_DIR.is_dir() else Path(str(st.get("local_model_dir") or ""))
+        model_size = "small" if (models_dir / "small").is_dir() else "base"
+        tr = await notes.transcribe(
+            str(tmp_path),
+            backend="auto",
+            model_size=model_size,
+            local_model_dir=str(models_dir) if models_dir.is_dir() else None,
+            language="zh",
+            initial_prompt=notes.build_initial_prompt(title, course),
+            timeout=900.0,
+        )
+        if not isinstance(tr, dict):
+            return {"ok": False, "error": "转写模块返回格式异常"}
+        return {**tr, "ok": True, "filename": filename, "size": size, "title": title, "course": course}
+    except notes.NotesError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"转写失败：{type(e).__name__}: {str(e)[:160]}"}
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+@app.post("/api/notes/generate")
+async def api_notes_generate(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": False, "error": "请求体不是 JSON"}
+    if not isinstance(body, dict):
+        return {"ok": False, "error": "请求体格式不正确"}
+    transcript = str(body.get("transcript") or "").strip()
+    if len(transcript) < 10:
+        return {"ok": False, "error": "转写文稿太短了：先上传录播转写，或粘贴一段课程文稿"}
+    title = str(body.get("title") or "").strip()[:120]
+    course = str(body.get("course") or "").strip()[:120]
+    try:
+        out = await notes.generate_notes(transcript, title=title, course=course)
+        return out if isinstance(out, dict) else {"ok": False, "error": "笔记模块返回格式异常"}
+    except notes.NotesError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"生成笔记失败：{type(e).__name__}: {str(e)[:160]}"}
+
+
+# ---------------------------------------------------------------------------
 # AI 配置 / 对话
 # ---------------------------------------------------------------------------
 
@@ -984,6 +1483,37 @@ async def api_ai_chat(request: Request):
     return {"ok": True, "content": r.get("content") or "", "model": r.get("model") or "", "usage": r.get("usage") or {}}
 
 
+@app.post("/api/ai/hint")
+async def api_ai_hint(request: Request):
+    """学习通弹题 AI 提示：只给建议答案 + 解析，不自动提交。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": False, "error": "请求体不是 JSON"}
+    q = str((body or {}).get("question") or "").strip()[:6000] if isinstance(body, dict) else ""
+    if not q:
+        return {"ok": False, "error": "题目内容为空"}
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "你是湖南科技大学学生的网课弹题提示助手。下面是一道网课弹题/测验题（可能带选项）。"
+                "请只输出两行：\n【建议答案】选项字母或答案（多选题列全）\n【解析】2-4 句理由。\n"
+                "如果题目信息不完整或无法确定，请明确写「信息不足」，不要编造。"
+                "答案仅供学生本人参考，不能代替学生提交。"
+            ),
+        },
+        {"role": "user", "content": "题目内容：\n" + q},
+    ]
+    try:
+        r = await ai_chat_call(messages, temperature=0.2, max_tokens=600, timeout=90)
+    except AiError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+    return {"ok": True, "content": r.get("content") or "", "model": r.get("model") or ""}
+
+
 @app.get("/api/github")
 async def api_github(force: int = 0):
     data = await fetch_github(force=bool(force))
@@ -1007,6 +1537,8 @@ async def api_health():
         "courses": len(state.get("courses", [])),
         "zhsLoggedIn": bool(state.get("zhs_logged_in")),
         "zhsCourses": len(state.get("zhs_courses", [])),
+        "yktLoggedIn": bool(state.get("ykt_logged_in")),
+        "yktCourses": len(state.get("ykt_courses", [])),
         "time": datetime.now().isoformat(timespec="seconds"),
     }
 

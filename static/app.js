@@ -81,6 +81,10 @@ const S = {
   courseSearch: '',
   ai: { config: null, chat: [], busy: false, loaded: false },
   contact: { github: null, loading: false, error: '' },
+  extras: {},
+  notes: { status: null, title: '', course: '', file: null, fileName: '', transcript: '', trInfo: null, trStatus: '', generating: false, notes: null, error: '', resultTab: 'notes', busy: '' },
+  hnustConn: { status: null, portal: null, timer: null },
+  ykt: { loggedIn: false, user: null, courses: [], host: '', lastError: '', qr: { phase: 'idle' }, qrStarting: false, timer: null, auto: null },
 };
 
 /* ------------------------------------------------------------------ */
@@ -201,6 +205,8 @@ function parseHash() {
   if (parts[0] === 'courses') return { name: 'courses' };
   if (parts[0] === 'hnust') return { name: 'hnust' };
   if (parts[0] === 'study') return { name: 'study' };
+  if (parts[0] === 'notes') return { name: 'notes' };
+  if (parts[0] === 'ykt') return { name: 'ykt' };
   if (parts[0] === 'contact') return { name: 'contact' };
   if (parts[0] === 'cx') return { name: 'courses', presetCx: true };
   if (parts[0] === 'course' && parts.length >= 3) {
@@ -217,6 +223,8 @@ function navKey(r) {
   if (r.name === 'home') return 'home';
   if (r.name === 'hnust') return 'hnust';
   if (r.name === 'study') return 'study';
+  if (r.name === 'notes') return 'notes';
+  if (r.name === 'ykt') return 'ykt';
   if (r.name === 'contact') return 'contact';
   if (r.name === 'course' || r.presetCx || (r.name === 'courses' && S.filter === 'cx')) return 'cx';
   if (r.name === 'zhs-course' || r.presetZhs || (r.name === 'courses' && S.filter === 'zhs')) return 'zhs';
@@ -283,6 +291,10 @@ async function renderRoute(opts) {
     afterRender();
   } else if (r.name === 'study') {
     await renderStudyPage();
+  } else if (r.name === 'notes') {
+    await renderNotesPage();
+  } else if (r.name === 'ykt') {
+    await renderYktPage();
   } else if (r.name === 'contact') {
     await renderContactPage();
   } else if (r.name === 'course') {
@@ -302,7 +314,10 @@ function afterRender() {
       renderCourseArea();
     });
   }
-  if (S.route.name === 'hnust') initOfficialFrame(false);
+  if (S.route.name === 'hnust') {
+    initOfficialFrame(false);
+    hnustInitConnect();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1049,6 +1064,208 @@ function detailChaptersHtml(d, openUrlFallback) {
     <div class="chapter-note">目录来自学习通学生端。点击任意章节会在新标签页打开学习通官方页面，视频进度、任务点与测验仍以学习通为准。</div>`;
 }
 
+/* -------------------- 课程扩展：资料 / 作业 / 考试 / 通知 -------------------- */
+
+const COURSE_TABS = [['chapters', '章节'], ['materials', '资料'], ['works', '作业'], ['exams', '考试'], ['notices', '通知']];
+
+function extraState(courseId, clazzId) {
+  const k = String(courseId) + '_' + String(clazzId);
+  if (!S.extras[k]) {
+    S.extras[k] = {
+      tab: 'chapters',
+      materials: { loading: false, requested: false, data: null, error: '', needLogin: false, stack: [] },
+      works: { loading: false, requested: false, data: null, error: '', needLogin: false },
+      exams: { loading: false, requested: false, data: null, error: '', needLogin: false },
+      notices: { loading: false, requested: false, data: null, error: '', needLogin: false },
+    };
+  }
+  return S.extras[k];
+}
+
+function extraChipInner(d, ex) {
+  if (ex.tab === 'chapters') {
+    if (d.loading) return '<span class="spinner" style="width:12px;height:12px;border-width:2px"></span> 读取中';
+    const leafCount = d.data && d.data.chapters ? d.data.chapters.filter((x) => !x.group).length : 0;
+    return d.data && d.data.ok ? `共 ${leafCount} 个章节` : '';
+  }
+  const st = ex[ex.tab];
+  if (!st) return '';
+  if (st.loading) return '<span class="spinner" style="width:12px;height:12px;border-width:2px"></span> 读取中';
+  if (!st.data) return '';
+  if (ex.tab === 'materials') return `共 ${(st.data.items || []).length} 项`;
+  if (ex.tab === 'works') return `已完成 ${Number(st.data.done) || 0} / 共 ${Number(st.data.total) || (st.data.items || []).length}`;
+  if (ex.tab === 'exams') return `共 ${(st.data.items || []).length} 场`;
+  if (ex.tab === 'notices') return `本课程 ${(st.data.items || []).length} 条`;
+  return '';
+}
+
+function detailTabsHtml(basic, ex) {
+  return `<div class="detail-tabs" role="tablist">${COURSE_TABS.map(([k, label]) => `<button class="detail-tab${ex.tab === k ? ' active' : ''}" type="button" role="tab" data-action="detail-tab" data-tab="${k}" data-cid="${esc(basic.courseId)}" data-clz="${esc(basic.clazzId)}">${label}</button>`).join('')}</div>`;
+}
+
+function extraSkeletonHtml() {
+  let s = '<div class="extra-skeleton">';
+  for (let i = 0; i < 5; i++) {
+    s += `<div class="sk-row"><span class="sk sk-sq"></span><span class="sk sk-line" style="max-width:${[64, 76, 58, 70, 62][i]}%"></span><span class="sk sk-line short"></span></div>`;
+  }
+  return s + '</div>';
+}
+
+function extraErrorHtml(st, tab, basic) {
+  let act = `<button class="btn btn-outline btn-sm" type="button" data-action="detail-tab-retry" data-tab="${tab}" data-cid="${esc(basic.courseId)}" data-clz="${esc(basic.clazzId)}">${icon('refresh', 'ic-sm')} 重试</button>`;
+  if (st.needLogin) act = `<button class="btn btn-dark btn-sm" type="button" data-action="relogin">${icon('refresh', 'ic-sm')} 重新扫码登录</button>`;
+  return `<div class="error-box extra-error">${icon('book', 'ic-lg')}<p>${esc(st.error || '读取失败')}</p><div class="error-actions">${act}</div>${st.needPromise ? '<small>这门课需要先在官方页面签《在线学习诚信承诺书》。</small>' : ''}</div>`;
+}
+
+function extraIcon(kind) {
+  const map = { folder: ['夹', 'folder'], file: ['文', 'file'], link: ['链', 'link'], book: ['书', 'book'], video: ['视', 'video'], todo: ['!', 'todo'], done: ['✓', 'done'], notice: ['通', 'notice'] };
+  const m = map[kind] || ['文', 'file'];
+  return `<span class="extra-ic ${m[1]}">${m[0]}</span>`;
+}
+
+function extraTabHtml(tab, ex, basic, openUrl) {
+  const st = ex[tab];
+  if (!st) return '';
+  if (st.loading || !st.requested) return extraSkeletonHtml();
+  if (st.error) return extraErrorHtml(st, tab, basic);
+  const data = st.data || {};
+  const cid = esc(basic.courseId);
+  const clz = esc(basic.clazzId);
+  const items = data.items || [];
+  if (tab === 'materials') {
+    const stack = st.stack || [];
+    const crumb = ['资料根目录', ...stack.map((s) => s.title)].map((x, i) => i === stack.length ? `<b>${esc(x)}</b>` : esc(x)).join(' / ');
+    const rows = items.map((it) => {
+      const meta = [it.size, it.creator, it.time].filter((x) => x && x !== '-').map(esc).join(' · ');
+      let ops = '';
+      if (it.isFolder) {
+        ops = `<button class="mini-btn" type="button" data-action="material-folder" data-cid="${cid}" data-clz="${clz}" data-id="${esc(it.id)}" data-title="${esc(it.title)}">打开 ${icon('chevron', 'ic-sm')}</button>`;
+      } else if (it.kind === 'link' && it.externalUrl) {
+        ops = `<a class="mini-btn" href="${esc(safeUrl(it.externalUrl))}" target="_blank" rel="noopener">打开链接 ${icon('external', 'ic-sm')}</a>`;
+      } else if (it.kind === 'book' && it.openUrl) {
+        ops = `<a class="mini-btn" href="${esc(safeUrl(it.openUrl))}" target="_blank" rel="noopener">打开 ${icon('external', 'ic-sm')}</a>`;
+      } else if (it.downloadUrl) {
+        ops = `<a class="mini-btn" href="${esc(safeUrl(it.downloadUrl))}" target="_blank" rel="noopener">下载 ${icon('external', 'ic-sm')}</a>`;
+      } else if (it.kind === 'video') {
+        ops = '<span class="mini-muted">去章节看</span>';
+      }
+      return `<div class="extra-row">${extraIcon(it.kind)}<div class="extra-main"><div class="extra-title">${esc(it.title)}</div><div class="extra-meta">${meta || '&nbsp;'}</div></div><div class="extra-ops">${ops}</div></div>`;
+    }).join('');
+    return `<div class="extra-toolbar"><div class="extra-crumb">${icon('doc', 'ic-sm')} ${crumb}</div>${stack.length ? `<button class="btn btn-outline btn-xs" type="button" data-action="material-back" data-cid="${cid}" data-clz="${clz}">${icon('arrow-left', 'ic-sm')} 返回上一级</button>` : ''}</div>
+      <div class="extra-list">${rows || `<div class="extra-empty">${stack.length ? '这个文件夹是空的。' : '这门课暂时没有课程资料。'}</div>`}</div>
+      <div class="extra-note">资料列表来自学习通学生端；文件夹可点开，文件点「下载」走学习通官方下载。本页只读。</div>`;
+  }
+  if (tab === 'works') {
+    const total = Number(data.total) || items.length;
+    const done = Number(data.done) || 0;
+    const pending = Math.max(0, total - done);
+    const rows = items.map((it) => {
+      const isDone = it.statusCode === 'done';
+      const meta = isDone ? '已完成' : (it.countdown ? `剩余 ${esc(it.countdown)}` : (it.status || '未交'));
+      return `<a class="extra-row extra-row-link" href="${esc(safeUrl(it.url, openUrl))}" target="_blank" rel="noopener">
+        ${extraIcon(isDone ? 'done' : 'todo')}
+        <div class="extra-main"><div class="extra-title">${esc(it.title)}</div><div class="extra-meta">${meta}</div></div>
+        <div class="extra-ops"><span class="mini-status ${isDone ? 'ok' : 'warn'}">${esc(it.status || (isDone ? '已完成' : '未交'))}</span>${icon('chevron', 'ic-sm')}</div>
+      </a>`;
+    }).join('');
+    return `<div class="extra-summary"><span>共 <b>${total}</b> 条</span><span class="mini-status ok">已完成 ${done}</span><span class="mini-status warn">未交 ${pending}</span></div>
+      <div class="extra-list">${rows || '<div class="extra-empty">这门课暂时没有作业。</div>'}</div>
+      <div class="extra-note">列表来自学习通；点条目打开官方作业页（查看作答时间 / 成绩 / 提交）。本页只读，不提交作业。</div>`;
+  }
+  if (tab === 'exams') {
+    const rows = items.map((it) => {
+      const meta = [it.status, it.endTime ? `结束 ${it.endTime}` : '', it.durationMin ? `时长 ${it.durationMin} 分钟` : '', it.countdown ? `剩余 ${it.countdown}` : ''].filter(Boolean).map(esc).join(' · ');
+      let ops = `<a class="mini-btn" href="${esc(safeUrl(it.url, openUrl))}" target="_blank" rel="noopener">考试列表 ${icon('external', 'ic-sm')}</a>`;
+      if (it.answerUrl) ops = `<a class="mini-btn" href="${esc(safeUrl(it.answerUrl, openUrl))}" target="_blank" rel="noopener">看答卷 ${icon('external', 'ic-sm')}</a>` + ops;
+      return `<div class="extra-row">${extraIcon(it.statusCode === 'done' ? 'done' : 'file')}<div class="extra-main"><div class="extra-title">${esc(it.title)}</div><div class="extra-meta">${meta || '&nbsp;'}</div>${it.tip ? `<div class="extra-sub">${esc(it.tip)}</div>` : ''}</div><div class="extra-ops">${ops}</div></div>`;
+    }).join('');
+    return `<div class="extra-list">${rows || '<div class="extra-empty">这门课暂时没有考试。</div>'}</div>
+      <div class="extra-note">考试列表来自学习通；进入考试请点官方链接并自行确认，本页不会自动开始考试。考试仍在官方页面进行。</div>`;
+  }
+  if (tab === 'notices') {
+    const cn = data.courseNotice || {};
+    let cnHtml = '';
+    if (cn.ok) {
+      if ((cn.items || []).length) {
+        cnHtml = `<div class="extra-rule"><div class="extra-rule-head">${icon('flag', 'ic-sm')} 课程须知</div><div class="extra-rule-list">${cn.items.map((x) => `<div><span>${esc(x.label || '')}</span><p>${esc(x.text || '')}</p></div>`).join('')}</div></div>`;
+      } else if (cn.text) {
+        cnHtml = `<div class="extra-rule"><div class="extra-rule-head">${icon('flag', 'ic-sm')} 课程须知</div><p class="extra-rule-text">${esc(cn.text)}</p></div>`;
+      }
+    }
+    const center = data.noticeCenterUrl || 'https://notice.chaoxing.com/pc/notice/myNotice';
+    const rows = items.map((it) => `<a class="extra-row extra-row-link" href="${esc(safeUrl(it.url, center))}" target="_blank" rel="noopener">
+      ${extraIcon('notice')}
+      <div class="extra-main"><div class="extra-title">${!it.isRead ? '<span class="unread-dot"></span>' : ''}${esc(it.title)}</div><div class="extra-meta">${esc(it.sendTime || '')}${it.sender ? ' · ' + esc(it.sender) : ''}</div>${it.summary ? `<div class="extra-sub">${esc(it.summary)}</div>` : ''}</div>
+      <div class="extra-ops">${icon('chevron', 'ic-sm')}</div>
+    </a>`).join('');
+    return `${cnHtml}
+      <div class="extra-list">${rows || `<div class="extra-empty">最近通知中心里没有这门课的消息。<a href="${esc(center)}" target="_blank" rel="noopener">打开通知中心 ↗</a></div>`}</div>
+      <div class="extra-note">通知来自学习通通知中心（最近 ${Number(data.globalCount) || 0} 条里筛选出本课程的 ${items.length} 条）+ 课程须知。<a href="${esc(center)}" target="_blank" rel="noopener">打开通知中心 ↗</a></div>`;
+  }
+  return '';
+}
+
+function detailTabBodyHtml(basic, d, ex, openUrl) {
+  if (ex.tab === 'chapters') return detailChaptersHtml(d, openUrl);
+  return extraTabHtml(ex.tab, ex, basic, openUrl);
+}
+
+async function loadExtra(courseId, clazzId, tab) {
+  const ex = extraState(courseId, clazzId);
+  const st = ex[tab];
+  if (!st || st.loading) return;
+  st.loading = true;
+  st.requested = true;
+  st.error = '';
+  st.needLogin = false;
+  st.needPromise = false;
+  renderDetailTabArea(courseId, clazzId);
+  const cid = encodeURIComponent(courseId);
+  const clz = encodeURIComponent(clazzId);
+  let url = `/api/course/${cid}/${clz}/${tab}`;
+  if (tab === 'materials') {
+    const stack = st.stack || [];
+    const top = stack.length ? stack[stack.length - 1] : null;
+    if (top) url += '?folder=' + encodeURIComponent(top.id);
+  }
+  try {
+    const r = await api(url);
+    st.data = r || null;
+    if (!r || !r.ok) {
+      st.error = (r && r.error) || '读取失败';
+      st.needLogin = !!(r && r.needLogin);
+      st.needPromise = !!(r && r.needPromise);
+    }
+  } catch (e) {
+    st.error = '网络错误：' + ((e && e.message) || e);
+    st.needLogin = !!(e && e.data && e.data.needLogin);
+  }
+  st.loading = false;
+  if (S.route.name === 'course' && String(S.route.courseId) === String(courseId) && String(S.route.clazzId) === String(clazzId)) {
+    renderDetailTabArea(courseId, clazzId);
+  }
+}
+
+function renderDetailTabArea(courseId, clazzId) {
+  const basic = S.courses.find((c) => String(c.courseId) === String(courseId) && String(c.clazzId) === String(clazzId));
+  const key = String(courseId) + '_' + String(clazzId);
+  const d = S.detail[key];
+  if (!basic || !d) return;
+  const ex = extraState(courseId, clazzId);
+  const data = d.data || null;
+  const c = data && data.course ? Object.assign({}, basic, data.course) : basic;
+  const openUrl = safeUrl((data && data.openUrl) || c.href || '', 'https://i.chaoxing.com/base');
+  const body = document.getElementById('detailTabBody');
+  if (body) body.innerHTML = detailTabBodyHtml(basic, d, ex, openUrl);
+  document.querySelectorAll('.detail-tab').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === ex.tab));
+  const chip = document.getElementById('detailChip');
+  if (chip) {
+    const inner = extraChipInner(d, ex);
+    chip.innerHTML = inner;
+    chip.style.display = inner ? '' : 'none';
+  }
+}
+
 function courseDetailHtml(basic, d) {
   const data = d.data || null;
   const c = data && data.course ? Object.assign({}, basic, data.course) : basic;
@@ -1057,8 +1274,8 @@ function courseDetailHtml(basic, d) {
   const src = coverSrc(c);
   const initial = esc(((c.name || '课').trim() || '课').slice(0, 1));
   const rate = p ? clampPct(p.rate) : 0;
-  const leafCount = data && data.chapters ? data.chapters.filter((x) => !x.group).length : 0;
-  const countChip = data && data.ok ? `<span class="chapter-count">共 ${leafCount} 个章节</span>` : '';
+  const ex = extraState(basic.courseId, basic.clazzId);
+  const chipInner = extraChipInner(d, ex);
   return `<div class="wrap detail-wrap">
     ${crumbsHtml([['首页', '#/'], ['我的课程', '#/courses'], [c.name]])}
     <div class="detail-hero" style="margin-top:14px">
@@ -1087,10 +1304,11 @@ function courseDetailHtml(basic, d) {
     <div class="detail-grid">
       <div class="panel chapter-panel">
         <div class="chapter-head">
-          <div class="panel-title">${icon('book')} 课程章节目录</div>
-          ${d.loading ? `<span class="chapter-count"><span class="spinner" style="width:12px;height:12px;border-width:2px"></span> 读取中</span>` : countChip}
+          <div class="panel-title">${icon('book')} 课程内容</div>
+          <span class="chapter-count" id="detailChip"${chipInner ? '' : ' style="display:none"'}>${chipInner}</span>
         </div>
-        ${detailChaptersHtml(d, openUrl)}
+        ${detailTabsHtml(basic, ex)}
+        <div class="detail-tab-body" id="detailTabBody">${detailTabBodyHtml(basic, d, ex, openUrl)}</div>
       </div>
       <aside>
         <div class="side-card panel">
@@ -1109,7 +1327,7 @@ function courseDetailHtml(basic, d) {
         </div>
         <div class="side-card panel">
           <h3>${icon('book')} 小提示</h3>
-          <p class="side-tip">章节列表来自学习通学生端；<strong>视频、课件、作业、考试</strong>请点章节或「在学习通打开」，以学习通官方页面为准。</p>
+          <p class="side-tip">章节、资料、作业、考试、通知都在左侧页签里；<strong>视频、课件下载、作业提交、考试</strong>请点对应链接进入学习通官方页面，以官方为准。</p>
         </div>
       </aside>
     </div>
@@ -1388,6 +1606,140 @@ function lectureListHtml(list) {
   return `<ul class="lecture-list">${list.map((l) => `<li><a class="lecture-link" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener">${icon('flag', 'ic-sm')}<span>${esc(l.title)}</span></a></li>`).join('')}</ul>`;
 }
 
+/* -------------------- 湖科大校内系统：统一认证会话连接 -------------------- */
+
+function hnustPortalHtml(p) {
+  const today = Array.isArray(p.today) ? p.today : [];
+  const todo = Array.isArray(p.todo) ? p.todo : [];
+  const stats = [];
+  if (p.unread != null) stats.push(`<span class="hc-stat"><b>${Number(p.unread) || 0}</b> 条未读消息</span>`);
+  if (today.length) stats.push(`<span class="hc-stat"><b>${today.length}</b> 项今日 / 近期日程</span>`);
+  if (todo.length) stats.push(`<span class="hc-stat"><b>${todo.length}</b> 条待办</span>`);
+  const rows = (today.length ? today : todo).slice(0, 6).map((it) => `<div class="hc-sched-row">
+      <span class="hc-sched-time">${esc(String(it.start || '').slice(0, 16) || '待办')}</span>
+      <span class="hc-sched-title">${esc(it.title || '')}</span>
+      ${it.place ? `<small>${esc(it.place)}</small>` : ''}
+    </div>`).join('');
+  return `<div class="hc-portal">
+    ${stats.length ? `<div class="hc-stats">${stats.join('')}</div>` : ''}
+    ${rows ? `<div class="hc-sched">${rows}</div>` : ''}
+    ${!stats.length && !rows ? '<p class="hnust-conn-note">已连上融合门户。个人日程 / 消息字段会在首次登录后自动适配；可以先点「刷新数据」或直接打开下面的系统。</p>' : ''}
+    <div class="hc-portal-links">
+      <a href="https://i.hnust.edu.cn/main.html" target="_blank" rel="noopener">打开融合门户 ${icon('external', 'ic-sm')}</a>
+      <a href="https://kdjw.hnust.edu.cn/jsxsd/sso.jsp?jumpUrl=/kscj/cjcx_frm" target="_blank" rel="noopener">成绩查询（同会话 SSO）${icon('external', 'ic-sm')}</a>
+      <a href="https://xgxt.hnust.edu.cn/" target="_blank" rel="noopener">智慧学工（同会话 SSO）${icon('external', 'ic-sm')}</a>
+    </div>
+  </div>`;
+}
+
+function hnustConnectHtml() {
+  const c = S.hnustConn || {};
+  const st = c.status || {};
+  const state = String(st.state || '');
+  if (state === 'running') {
+    return `<div class="hnust-conn running"><span class="spinner dark"></span><div class="hc-copy"><strong>登录窗口已打开…</strong><p>请在弹出的「湖科大统一身份认证」Edge 窗口里<strong>自己完成登录</strong>（账号密码 / 手机动态码 / 企业微信 / 扫码都可以）。登录成功后窗口会自动关闭；不用把密码发给学习台。</p></div></div>`;
+  }
+  if (st.connected || state === 'connected') {
+    const p = c.portal || {};
+    let body = '';
+    if (p && p.ok) body = hnustPortalHtml(p);
+    else if (p && (p.expired || p.error)) body = `<p class="hnust-conn-warn">${esc(p.error || '会话可能已过期，请重新连接')}</p>`;
+    return `<div class="hnust-conn connected">
+      <div class="hc-head">
+        <span class="hc-dot"></span>
+        <div class="hc-copy"><strong>校内已连接${p && p.name ? ' · ' + esc(p.name) : ''}</strong><p>统一身份认证会话已保存在本机（应用专用 Edge profile，不碰你的日常 Edge）；融合门户 / 教务 / 学工可复用同一登录态。</p></div>
+        <div class="hc-actions">
+          <button class="btn btn-outline btn-xs" type="button" data-action="hnust-refresh">${icon('refresh', 'ic-sm')} 刷新数据</button>
+          <button class="btn btn-outline btn-xs" type="button" data-action="hnust-disconnect">断开</button>
+        </div>
+      </div>
+      ${body}
+    </div>`;
+  }
+  if (state === 'error') {
+    return `<div class="hnust-conn error">
+      <div class="hc-copy"><strong>连接没完成</strong><p>${esc(st.message || '登录超时或窗口被关闭')}</p></div>
+      <button class="btn btn-dark btn-sm" type="button" data-action="hnust-connect">${icon('refresh', 'ic-sm')} 重新连接（打开 Edge 登录）</button>
+    </div>`;
+  }
+  return `<div class="hnust-conn idle">
+    <div class="hc-copy"><strong>${icon('lock', 'ic-sm')} 连接校内系统（统一身份认证）</strong><p>点一下会打开一个<strong>独立的 Edge 登录窗口</strong>：你自己登录一次（账号密码 / 手机动态码 / 企业微信 / 扫码都行），学习台只保存登录后的会话，<strong>不保存密码</strong>。登录后可以读取融合门户的日程 / 消息，并为教务、学工铺路。</p></div>
+    <button class="btn btn-dark btn-sm" type="button" data-action="hnust-connect">${icon('external', 'ic-sm')} 连接校内（打开 Edge 登录）</button>
+  </div>`;
+}
+
+async function hnustRefreshConnect() {
+  clearTimeout(S.hnustConn.timer);
+  S.hnustConn.timer = null;
+  let st = null;
+  try {
+    st = await api('/api/hnust/connect/status');
+  } catch (e) {
+    st = { state: 'error', message: '查询连接状态失败：' + ((e && e.message) || e) };
+  }
+  S.hnustConn.status = st;
+  if (st && st.connected) {
+    try {
+      S.hnustConn.portal = await api('/api/hnust/portal');
+    } catch (e) {
+      S.hnustConn.portal = { ok: false, error: '读取门户数据失败：' + ((e && e.message) || e) };
+    }
+  } else {
+    S.hnustConn.portal = null;
+  }
+  if (S.route.name === 'hnust') {
+    const area = document.getElementById('hnustConnectArea');
+    if (area) area.innerHTML = hnustConnectHtml();
+  }
+  if (st && st.state === 'running') {
+    S.hnustConn.timer = setTimeout(() => hnustRefreshConnect(), 1800);
+  }
+}
+
+async function hnustInitConnect() {
+  if (S.route.name !== 'hnust') return;
+  await hnustRefreshConnect();
+}
+
+async function hnustStartConnect() {
+  if (S.hnustConn.status && S.hnustConn.status.state === 'running') return;
+  S.hnustConn.status = { state: 'running', message: '正在打开独立 Edge 登录窗口…' };
+  S.hnustConn.portal = null;
+  const area = document.getElementById('hnustConnectArea');
+  if (area) area.innerHTML = hnustConnectHtml();
+  try {
+    const r = await api('/api/hnust/connect', { method: 'POST' });
+    if (r && r.ok) {
+      S.hnustConn.status = r;
+      toast('已打开独立 Edge 登录窗口，请完成登录');
+    } else {
+      S.hnustConn.status = { state: 'error', message: (r && (r.message || r.error)) || '启动登录窗口失败' };
+    }
+  } catch (e) {
+    S.hnustConn.status = { state: 'error', message: '启动登录窗口失败：' + ((e && e.message) || e) };
+  }
+  if (S.route.name === 'hnust') {
+    const area2 = document.getElementById('hnustConnectArea');
+    if (area2) area2.innerHTML = hnustConnectHtml();
+  }
+  if (S.hnustConn.status.state === 'running') {
+    clearTimeout(S.hnustConn.timer);
+    S.hnustConn.timer = setTimeout(() => hnustRefreshConnect(), 1500);
+  }
+}
+
+async function hnustDisconnect() {
+  if (!window.confirm('确定断开校内连接吗？会删除本机保存的校内会话（独立 Edge profile 的登录记录保留）。')) return;
+  try { await api('/api/hnust/disconnect', { method: 'POST' }); } catch (e) { /* ignore */ }
+  clearTimeout(S.hnustConn.timer);
+  S.hnustConn = { status: { state: 'idle', connected: false }, portal: null, timer: null };
+  if (S.route.name === 'hnust') {
+    const area = document.getElementById('hnustConnectArea');
+    if (area) area.innerHTML = hnustConnectHtml();
+  }
+  toast('已断开校内连接');
+}
+
 function hnustHtml() {
   const h = S.hnust || {};
   const news = h.news || [];
@@ -1449,14 +1801,15 @@ function hnustHtml() {
       ${services.length ? `<div class="service-grid">${services.map((s) => `<a class="service-tile" href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener"><span>${esc(s.title)}</span>${icon('external', 'ic-sm')}</a>`).join('')}</div>` : '<div class="empty-note">暂无教务服务入口。</div>'}
     </section>
     <section class="h-section">
-      <div class="portal-head"><h3>湖科大 · 校内系统</h3><span class="tiny-link">统一身份认证 cas-i.hnust.edu.cn · 新标签登录</span></div>
+      <div class="portal-head"><h3>湖科大 · 校内系统</h3><span class="tiny-link">统一身份认证 cas-i.hnust.edu.cn · 一次登录</span></div>
+      <div id="hnustConnectArea">${hnustConnectHtml()}</div>
       <div class="system-grid">
         <a class="system-tile" href="https://i.hnust.edu.cn/portal" target="_blank" rel="noopener"><span class="st-icon">${icon('cap')}</span><div><strong>融合门户</strong><small>统一身份认证 · 课表 / 成绩 / 学工入口</small></div>${icon('external', 'ic-sm')}</a>
         <a class="system-tile" href="https://xgxt.hnust.edu.cn/xsfw/sys/xggzptapp/*default/syindex.do" target="_blank" rel="noopener"><span class="st-icon">${icon('user')}</span><div><strong>智慧学工</strong><small>学工系统 · 通知 / 事务 / 服务</small></div>${icon('external', 'ic-sm')}</a>
         <a class="system-tile" href="https://webvpn.hnust.edu.cn/login" target="_blank" rel="noopener"><span class="st-icon">${icon('lock')}</span><div><strong>WebVPN</strong><small>校外访问校内资源</small></div>${icon('external', 'ic-sm')}</a>
         <a class="system-tile" href="https://kdjw.hnust.edu.cn/" target="_blank" rel="noopener"><span class="st-icon">${icon('book')}</span><div><strong>教务系统</strong><small>成绩 / 课表 / 考试安排</small></div>${icon('external', 'ic-sm')}</a>
       </div>
-      <p class="system-note">${icon('lock', 'ic-sm')} 这四个系统都走湖科大统一身份认证（CAS），登录页禁止被嵌入，所以这里用新标签页打开官方入口。想在学习台里直接看智慧学工 / 教务数据，需要你登录后的 HAR 会话（见 README）；不建议在网页里填写学号密码。</p>
+      <p class="system-note">${icon('lock', 'ic-sm')} 这四个系统都走湖科大统一身份认证（CAS），登录页禁止被嵌入。点上面的「连接校内」：会在<strong>独立 Edge 窗口</strong>里让你本人登录一次（不保存密码），之后融合门户的数据、以及同一浏览器 profile 下的教务 / 学工 SSO 都可复用。四个官方入口仍可新标签直接打开。</p>
     </section>
     <section class="h-section">
       <div class="portal-head"><h3>湖南科技大学 · 常用入口</h3></div>
@@ -1527,7 +1880,7 @@ function studyHtml() {
     </div>
   </section>
   <section class="section wrap" style="padding-top:26px;padding-bottom:76px">
-    <div class="study-warn">${icon('flag')}<div><strong>先把话说在前面：</strong>这个脚本只替你点「视频 → 播放 → 下一节」，<b>不伪造进度、不自动答题、不碰考试</b>；平台规则禁止刷课，自动化操作有被风控 / 封号的风险，用不用、怎么用请自己判断。遇到弹题、验证码、章节测验，请手动处理。</div></div>
+    <div class="study-warn">${icon('flag')}<div><strong>先把话说在前面：</strong>这个脚本只替你点「视频 → 播放 → 下一节」，<b>不伪造进度、不自动提交答案、不碰考试</b>；平台规则禁止刷课，自动化操作有被风控 / 封号的风险，用不用、怎么用请自己判断。遇到弹题，脚本会暂停并让 AI 给「提示」，<b>选哪个、交不交还是你自己点</b>；验证码 / 章节测验请手动处理。</div></div>
     <div class="study-grid">
       <div class="panel study-card">
         <div class="study-card-head"><div class="panel-title">${icon('play')} 自动播放脚本</div><span class="pill pill-green">学习通 · v0.1</span></div>
@@ -1536,6 +1889,7 @@ function studyHtml() {
           <li><b>2</b><span>点下面「下载脚本」；在篡改猴管理面板 →「添加新脚本」→ 粘贴脚本 → 保存。也可以点「复制脚本」再粘贴。</span></li>
           <li><b>3</b><span>打开学习通任意课程的章节页（<code>mooc1.chaoxing.com/…/studentstudy…</code>），右下角会出现「湖科大 · 自动播放」小面板。</span></li>
           <li><b>4</b><span>打开面板里的开关：它会自动点「视频」页签、静音播放、播完点「下一节」。倍速 / 静音 / 停止都在面板里。</span></li>
+          <li><b>5</b><span><b>弹题 AI 提示</b>：检测到弹题会暂停视频，把题目发给「模型 API 设置」里的模型，显示「建议答案 + 解析」；<b>不会自动选择/提交</b>，你确认后自己点。面板里可关「弹题AI」，也支持「手动粘贴题目问 AI」。</span></li>
         </ol>
         <div class="study-actions">
           <a class="btn btn-dark btn-sm" href="/static/hnust-study-autoplay.user.js" download="hnust-study-autoplay.user.js">${icon('arrow', 'ic-sm')} 下载脚本</a>
@@ -1759,6 +2113,7 @@ function githubCardHtml() {
       </div>
     </div>
     <p class="contact-lead">写点代码，也做点小工具。想看我的仓库，直接点下面这个入口就行。</p>
+    <a class="gh-star" href="${esc(repoUrl)}" target="_blank" rel="noopener">⭐ 觉得这个学习台有用？去 GitHub 点个 <strong>Star</strong> 支持一下 ${icon('arrow', 'ic-sm')}</a>
     <a class="gh-guide" href="${esc(repoUrl)}" target="_blank" rel="noopener">
       <span class="gh-guide-ic">${icon('book')}</span>
       <span class="gh-guide-txt"><strong>我的 GitHub 仓库</strong><small>github.com/${esc(g.login)} · ${g.public_repos} 个公开仓库</small></span>
@@ -1933,6 +2288,604 @@ async function contactCopyMessage() {
 }
 
 /* ------------------------------------------------------------------ */
+/* AI 笔记：录播/录屏 → 本地转写 → 笔记 & 思维导图                     */
+/* ------------------------------------------------------------------ */
+
+function inlineMd(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+
+function renderMarkdownMd(md) {
+  const lines = String(md || '').replace(/\r/g, '').split('\n');
+  let html = '';
+  let list = null;
+  let inCode = false;
+  let codeBuf = [];
+  let para = [];
+  const flushPara = () => {
+    if (para.length) {
+      html += `<p>${para.map(inlineMd).join('<br>')}</p>`;
+      para = [];
+    }
+  };
+  const closeList = () => {
+    if (list) { html += `</${list}>`; list = null; }
+  };
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^```/.test(t)) {
+      flushPara(); closeList();
+      if (inCode) {
+        html += `<pre class="md-code"><code>${esc(codeBuf.join('\n'))}</code></pre>`;
+        codeBuf = []; inCode = false;
+      } else { inCode = true; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    if (!t) { flushPara(); closeList(); continue; }
+    const hm = t.match(/^(#{1,4})\s+(.*)$/);
+    if (hm) {
+      flushPara(); closeList();
+      const lvl = Math.min(4, hm[1].length);
+      html += `<h${lvl}>${inlineMd(hm[2])}</h${lvl}>`;
+      continue;
+    }
+    if (/^[-*]\s+/.test(t)) {
+      flushPara();
+      if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; }
+      html += `<li>${inlineMd(t.replace(/^[-*]\s+/, ''))}</li>`;
+      continue;
+    }
+    if (/^\d+[.、)]\s*/.test(t)) {
+      flushPara();
+      if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; }
+      html += `<li>${inlineMd(t.replace(/^\d+[.、)]\s*/, ''))}</li>`;
+      continue;
+    }
+    if (/^>\s?/.test(t)) {
+      flushPara(); closeList();
+      html += `<blockquote>${inlineMd(t.replace(/^>\s?/, ''))}</blockquote>`;
+      continue;
+    }
+    if (/^\|.*\|$/.test(t)) {
+      flushPara(); closeList();
+      html += `<div class="md-row">${inlineMd(t)}</div>`;
+      continue;
+    }
+    para.push(t);
+  }
+  flushPara(); closeList();
+  if (inCode) html += `<pre class="md-code"><code>${esc(codeBuf.join('\n'))}</code></pre>`;
+  return html || '<p>（空）</p>';
+}
+
+function parseMindmapText(text) {
+  const raw = String(text || '').replace(/\r/g, '').split('\n');
+  const nodes = [];
+  for (const line of raw) {
+    const t = line.trim();
+    if (!t || /^```/.test(t) || /^mindmap$/i.test(t)) continue;
+    let label = t;
+    let m = label.match(/^root\s*\(\((.*)\)\)\s*$/);
+    if (m) label = m[1];
+    else {
+      m = label.match(/^[A-Za-z0-9_-]+\s*(?:\[\(?|\(\(|\{|\[)(.*?)(?:\)\]?|\]\)|\}\)|\])\s*$/);
+      if (m) label = m[1];
+      m = label.match(/^\(\((.*)\)\)$/);
+      if (m) label = m[1];
+    }
+    label = label.replace(/<br\s*\/?>/gi, ' · ').replace(/^["']|["']$/g, '').trim();
+    const indent = (line.match(/^\s*/) || [''])[0].length;
+    nodes.push({ indent, label });
+  }
+  if (!nodes.length) return null;
+  const root = { label: '', children: [] };
+  const stack = [{ indent: -1, node: root }];
+  for (const { indent, label } of nodes) {
+    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) stack.pop();
+    const node = { label, children: [] };
+    stack[stack.length - 1].node.children.push(node);
+    stack.push({ indent, node });
+  }
+  if (!root.children.length) return null;
+  return root.children.length === 1 ? root.children[0] : root;
+}
+
+function renderMindmapTree(mmText) {
+  const root = parseMindmapText(mmText);
+  if (!root) return `<pre class="notes-code">${esc(mmText || '')}</pre>`;
+  const nodeHtml = (node, depth) => {
+    if (!node) return '';
+    const kids = (node.children || []).map((c) => nodeHtml(c, depth + 1)).join('');
+    const label = node.label ? `<span class="mm-label">${esc(node.label)}</span>` : '';
+    return `<div class="mm-node mm-d${Math.min(depth, 3)}">${label}${kids ? `<div class="mm-children">${kids}</div>` : ''}</div>`;
+  };
+  return `<div class="mm-tree">${nodeHtml(root, 0)}</div>`;
+}
+
+function notesStatusChipsHtml() {
+  const st = S.notes.status || {};
+  const asr = st.faster_whisper_installed;
+  const model = st.recommendedModel || 'base';
+  const ai = st.aiConfigured;
+  return `<div class="notes-chips">
+    <span class="pill ${asr ? 'pill-green' : 'pill-gold'}">${asr ? `本地转写就绪 · faster-whisper ${esc(model)}` : '本地转写未安装 · 可走 HTTP ASR'}</span>
+    <span class="pill ${ai ? 'pill-green' : 'pill-gold'}">${ai ? `模型 ${esc(st.aiModel || '')}` : '模型 API 未配置'}</span>
+    <a class="notes-chip-link" href="#/study">换模型 API →</a>
+  </div>`;
+}
+
+function notesResultHtml() {
+  const n = S.notes;
+  if (n.generating) {
+    return `<div class="notes-empty"><span class="spinner dark"></span><p>AI 正在整理笔记与思维导图…<br><small>通常 5–20 秒；转写原文较长时会分段处理。</small></p></div>`;
+  }
+  if (n.error) {
+    return `<div class="error-box extra-error">${icon('book', 'ic-lg')}<p>${esc(n.error)}</p><div class="error-actions"><button class="btn btn-outline btn-sm" type="button" data-action="notes-generate">${icon('refresh', 'ic-sm')} 再试一次</button></div></div>`;
+  }
+  const out = n.notes;
+  if (!out) {
+    return `<div class="notes-empty">${icon('spark', 'ic-lg')}<p><strong>生成后，这里会出现</strong><br>课程概要 · 分节要点 · 易错点 / 考点自测 · 思维导图</p><p class="notes-empty-sub">上传老师发的录播 / 录屏，或直接在左边粘贴文稿。</p></div>`;
+  }
+  const mi = out.mindmap_info || {};
+  const tab = n.resultTab || 'notes';
+  let body = '';
+  if (tab === 'notes') body = `<div class="notes-md">${renderMarkdownMd(out.markdown || '')}</div>`;
+  else if (tab === 'mindmap') body = `<div class="mm-wrap">${renderMindmapTree(out.mindmap || '')}</div>`;
+  else body = `<pre class="notes-code">${esc(out.mindmap || '')}</pre>`;
+  return `<div class="notes-result-head">
+      <div><div class="notes-result-title">${esc(out.title || n.title || '课程笔记')}</div>
+      <div class="notes-result-meta">${out.model ? `模型 ${esc(out.model)}` : ''}${out.elapsed_ms ? ` · ${Math.round(out.elapsed_ms / 1000)}s` : ''}${mi.branches ? ` · ${mi.branches} 个分支` : ''}${out.truncated ? ' · 原文较长已抽样' : ''}</div></div>
+      <div class="notes-result-ops">
+        <button class="btn btn-outline btn-xs" type="button" data-action="notes-copy-md">${icon('copy', 'ic-sm')} 复制 Markdown</button>
+        <button class="btn btn-outline btn-xs" type="button" data-action="notes-download-md">${icon('doc', 'ic-sm')} 下载 .md</button>
+        ${out.mindmap ? `<button class="btn btn-outline btn-xs" type="button" data-action="notes-copy-mermaid">${icon('copy', 'ic-sm')} 复制 Mermaid</button>` : ''}
+      </div>
+    </div>
+    <div class="notes-rtabs">
+      <button class="notes-rtab${tab === 'notes' ? ' active' : ''}" type="button" data-action="notes-result-tab" data-tab="notes">📝 笔记</button>
+      <button class="notes-rtab${tab === 'mindmap' ? ' active' : ''}" type="button" data-action="notes-result-tab" data-tab="mindmap">🌳 思维导图</button>
+      <button class="notes-rtab${tab === 'source' ? ' active' : ''}" type="button" data-action="notes-result-tab" data-tab="source">Mermaid 源码</button>
+    </div>
+    <div class="notes-result-body">${body}</div>`;
+}
+
+function notesHtml() {
+  const n = S.notes;
+  const st = n.status || {};
+  const courses = allCourses();
+  const courseOpts = '<option value="">不指定课程（可选）</option>' + courses.map((c) => `<option value="${esc(c.name)}"${n.course === c.name ? ' selected' : ''}>${esc(c.name)}（${c.platform === 'zhs' ? '知到' : '学习通'}）</option>`).join('');
+  const fileLabel = n.fileName || '支持 mp4 / mp3 / m4a / wav / webm / ogg / flac（≤320MB）';
+  return `<section class="sub-header">
+    <div class="wrap">
+      ${crumbsHtml([['首页', '#/'], ['AI 笔记']])}
+      <div class="sub-head-row">
+        <div>
+          <div class="eyebrow">LECTURE NOTES · 录播 / 录屏 → 笔记</div>
+          <h1>AI 笔记</h1>
+          <p class="sec-sub">上传老师发的录播 / 录屏（或粘贴文稿）→ 本机 faster-whisper 转写 → 你配置的模型整理成结构化笔记 + 思维导图。音频不上传，只在本机转写。</p>
+          ${notesStatusChipsHtml()}
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="section wrap notes-wrap">
+    <div class="notes-workspace">
+      <div class="panel notes-card notes-left">
+        <div class="notes-step">STEP 1 · 上传录播 / 录屏</div>
+        <div class="notes-drop">
+          <input type="file" id="notesFile" accept="audio/*,video/*,.mp4,.webm,.m4a,.mp3,.wav,.ogg,.flac,.mov,.mkv" style="display:none">
+          <button class="btn btn-dark btn-sm" type="button" data-action="notes-pick">${icon('doc', 'ic-sm')} 选择音频 / 视频文件</button>
+          <span class="notes-filelabel" id="notesFileLabel">${esc(fileLabel)}</span>
+        </div>
+        <p class="notes-hint">${icon('lock', 'ic-sm')} 转写在本地完成（faster-whisper ${esc(st.recommendedModel || 'small')}，首次加载模型约几秒）；生成的笔记会发给你在「刷课助手」配置的模型。</p>
+        <div class="field-grid notes-fields">
+          <label class="field"><span>课程（可选）</span><select id="notesCourse">${courseOpts}</select></label>
+          <label class="field"><span>标题（可选）</span><input id="notesTitle" type="text" value="${esc(n.title || '')}" placeholder="例如：高等数学 · 函数的极限" autocomplete="off"></label>
+        </div>
+        <div class="notes-actions">
+          <button class="btn btn-dark btn-sm" type="button" data-action="notes-transcribe"${n.busy === 'transcribe' ? ' disabled' : ''}>${n.busy === 'transcribe' ? '<span class="spinner" style="width:12px;height:12px;border-width:2px"></span> 正在转写…' : `${icon('play', 'ic-sm')} 上传并转写`}</button>
+          <span class="notes-trstatus" id="notesTrStatus">${esc(n.trStatus || '')}</span>
+        </div>
+        ${n.trInfo && n.trInfo.duration ? `<div class="notes-tr-meta">音频 ${Math.round(Number(n.trInfo.duration) || 0)}s · 转写 ${Math.round((Number(n.trInfo.elapsed_ms) || 0) / 1000)}s · ${(n.trInfo.text || '').length} 字</div>` : ''}
+        <div class="notes-divider"><span>或直接粘贴文稿 / 字幕</span></div>
+        <textarea id="notesTranscript" class="notes-transcript" placeholder="把课程文稿、字幕、或转写后的文字粘贴到这里…">${esc(n.transcript || '')}</textarea>
+        <div class="notes-actions">
+          <button class="btn btn-gold" type="button" data-action="notes-generate"${n.busy === 'generate' ? ' disabled' : ''}>${n.busy === 'generate' ? 'AI 正在整理笔记…' : '用这份文稿生成笔记 & 思维导图'}</button>
+          <button class="btn btn-outline btn-sm" type="button" data-action="notes-clear">清空</button>
+        </div>
+        <p class="notes-hint notes-hint-bottom">模型：${esc(st.aiModel || '未配置')}${st.aiConfigured ? '' : '（去「刷课助手」填 API）'} · 文稿较长时会自动分段概括，保留转写原文可对照。</p>
+      </div>
+      <div class="panel notes-card notes-right">
+        <div class="notes-step">STEP 2 · 笔记 & 思维导图</div>
+        ${notesResultHtml()}
+      </div>
+    </div>
+  </section>`;
+}
+
+function syncNotesForm() {
+  const g = (id) => { const el = document.getElementById(id); return el ? String(el.value || '') : ''; };
+  S.notes.title = g('notesTitle').trim();
+  S.notes.course = g('notesCourse');
+  S.notes.transcript = g('notesTranscript');
+}
+
+function bindNotesPage() {
+  const fi = document.getElementById('notesFile');
+  if (fi) {
+    fi.addEventListener('change', () => {
+      const f = fi.files && fi.files[0] ? fi.files[0] : null;
+      S.notes.file = f;
+      S.notes.fileName = f ? f.name : '';
+      S.notes.trStatus = '';
+      const lbl = document.getElementById('notesFileLabel');
+      if (lbl) lbl.textContent = f ? `${f.name} · ${Math.max(0.1, f.size / 1024 / 1024).toFixed(1)} MB` : '支持 mp4 / mp3 / m4a / wav / webm / ogg / flac（≤320MB）';
+      if (f) {
+        const ti = document.getElementById('notesTitle');
+        if (ti && !ti.value.trim()) {
+          const base = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+          ti.value = base;
+          S.notes.title = base;
+        }
+      }
+    });
+  }
+}
+
+async function renderNotesPage() {
+  if (!S.notes.status) {
+    try {
+      const st = await api('/api/notes/status');
+      if (st && st.ok) S.notes.status = st;
+    } catch (e) {
+      S.notes.status = { faster_whisper_installed: false, aiConfigured: false };
+    }
+  }
+  document.getElementById('view').innerHTML = notesHtml();
+  bindNotesPage();
+}
+
+async function notesTranscribe() {
+  syncNotesForm();
+  if (S.notes.busy) return;
+  if (!S.notes.file) { toast('先点「选择音频 / 视频文件」'); return; }
+  S.notes.busy = 'transcribe';
+  S.notes.trStatus = '';
+  S.notes.error = '';
+  await renderNotesPage();
+  const f = S.notes.file;
+  const qs = new URLSearchParams({ filename: f.name, title: S.notes.title || '', course: S.notes.course || '' });
+  try {
+    const res = await fetch('/api/notes/transcribe?' + qs.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', Accept: 'application/json' },
+      body: f,
+    });
+    let r = null;
+    try { r = await res.json(); } catch (e) { r = null; }
+    if (!r || !r.ok) throw new Error((r && r.error) || ('HTTP ' + res.status));
+    S.notes.transcript = r.text || '';
+    S.notes.trInfo = r;
+    S.notes.trStatus = `转写完成 · ${r.engine || r.model || 'faster-whisper'}${r.elapsed_ms ? ' · ' + Math.round(r.elapsed_ms / 1000) + 's' : ''} · ${(r.text || '').length} 字`;
+    if (!S.notes.title && r.title) S.notes.title = r.title;
+    S.notes.notes = null;
+    S.notes.resultTab = 'notes';
+    toast('转写完成，检查一下文稿再生成笔记吧');
+  } catch (e) {
+    S.notes.trStatus = '转写失败：' + ((e && e.message) || e);
+    toast('转写失败：' + ((e && e.message) || e));
+  }
+  S.notes.busy = '';
+  await renderNotesPage();
+}
+
+async function notesGenerate() {
+  syncNotesForm();
+  if (S.notes.busy) return;
+  const txt = String(S.notes.transcript || '').trim();
+  if (txt.length < 10) { toast('文稿太短了：先点「上传并转写」，或粘贴一段课程文稿'); return; }
+  S.notes.busy = 'generate';
+  S.notes.generating = true;
+  S.notes.error = '';
+  await renderNotesPage();
+  try {
+    const r = await api('/api/notes/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ transcript: txt, title: S.notes.title || '', course: S.notes.course || '' }),
+    });
+    if (!r || !r.ok) throw new Error((r && r.error) || '生成失败');
+    S.notes.notes = r;
+    S.notes.resultTab = 'notes';
+    S.notes.generating = false;
+    S.notes.busy = '';
+    await renderNotesPage();
+    toast('笔记和思维导图生成好了');
+    const right = document.querySelector('.notes-right');
+    if (right) right.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  } catch (e) {
+    S.notes.error = '生成失败：' + ((e && e.message) || e);
+  }
+  S.notes.generating = false;
+  S.notes.busy = '';
+  await renderNotesPage();
+}
+
+async function notesClear() {
+  S.notes.file = null;
+  S.notes.fileName = '';
+  S.notes.transcript = '';
+  S.notes.trInfo = null;
+  S.notes.trStatus = '';
+  S.notes.notes = null;
+  S.notes.error = '';
+  S.notes.resultTab = 'notes';
+  await renderNotesPage();
+}
+
+async function notesCopyMd() {
+  const md = (S.notes.notes && S.notes.notes.markdown) || '';
+  if (!md) return;
+  const ok = await copyToClipboard(md);
+  toast(ok ? '已复制 Markdown 笔记' : '复制失败，请手动复制');
+}
+
+function notesDownloadMd() {
+  const out = S.notes.notes || {};
+  const md = out.markdown || '';
+  if (!md) return;
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (out.title || S.notes.title || '课程笔记').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60) + '.md';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast('已下载 Markdown 文件');
+}
+
+async function notesCopyMermaid() {
+  const mm = (S.notes.notes && S.notes.notes.mindmap) || '';
+  if (!mm) return;
+  const ok = await copyToClipboard(mm);
+  toast(ok ? '已复制 Mermaid 思维导图源码' : '复制失败，请手动复制');
+}
+
+/* ------------------------------------------------------------------ */
+/* 雨课堂（App 扫码登录 + 课程列表）                                   */
+/* ------------------------------------------------------------------ */
+
+function yktQrInnerHtml() {
+  const q = (S.ykt && S.ykt.qr) || {};
+  if (q.phase === 'success') {
+    return `<div class="qr-box"><div class="qr-success"><span class="ok-ring">${icon('check')}</span><strong>雨课堂已连接</strong><span>正在同步课程…</span></div></div>`;
+  }
+  if (q.phase === 'loading' || (!q.image && q.phase !== 'error')) {
+    return `<div class="qr-box"><div class="qr-cap">${icon('qr', 'ic-sm')} 雨课堂扫码登录</div><div class="qr-skeleton"><span class="spinner"></span></div><div class="qr-status">正在生成雨课堂二维码…</div></div>`;
+  }
+  if (q.phase === 'error') {
+    const totp = q.totp ? `<p style="font-size:11.5px;color:var(--muted);line-height:1.7">雨课堂要求动态码验证 / 绑定设备，请直接到 <a href="https://hnust.yuketang.cn/web" target="_blank" rel="noopener">雨课堂官方网页</a> 完成一次登录，再回来扫码。</p>` : '';
+    return `<div class="qr-box"><div class="qr-cap">${icon('qr', 'ic-sm')} 雨课堂扫码登录</div><div class="qr-error">${icon('qr', 'ic-lg')}<p>${esc(q.message || '雨课堂二维码加载失败')}</p>${totp}<button class="btn btn-dark btn-sm" type="button" data-action="ykt-qr-refresh">${icon('refresh', 'ic-sm')} 重新获取</button></div></div>`;
+  }
+  const expired = q.phase === 'expired';
+  return `<div class="qr-box">
+    <div class="qr-cap">${icon('qr', 'ic-sm')} 雨课堂扫码登录</div>
+    <div class="qr-frame">
+      <img class="qr-img" id="yktQrImg" src="${q.image}" alt="雨课堂登录二维码" onerror="this.parentElement.classList.add('qr-broken')">
+      ${expired ? `<div class="qr-mask"><p>二维码已失效<br>正在为你刷新…</p><button class="btn btn-dark btn-sm" type="button" data-action="ykt-qr-refresh">${icon('refresh', 'ic-sm')} 立即刷新</button></div>` : ''}
+    </div>
+    <div class="qr-status${q.phase === 'scanned' ? ' ok' : ''}">${esc(q.mes || '请用雨课堂 App 扫一扫')}</div>
+    <button class="qr-refresh" type="button" data-action="ykt-qr-refresh">${icon('refresh', 'ic-sm')} 刷新二维码</button>
+  </div>`;
+}
+
+function updateYktQrDom() {
+  const el = document.getElementById('yktQrArea');
+  if (el) el.innerHTML = yktQrInnerHtml();
+}
+
+function clearYktTimers() {
+  clearTimeout(S.ykt.timer);
+  clearTimeout(S.ykt.auto);
+  S.ykt.timer = null;
+  S.ykt.auto = null;
+}
+
+async function startYktQr(force) {
+  if (S.ykt.loggedIn || S.ykt.qrStarting) return;
+  if (!force && S.ykt.qr && ['loading', 'waiting', 'scanned'].includes(S.ykt.qr.phase)) return;
+  S.ykt.qrStarting = true;
+  clearYktTimers();
+  S.ykt.qr = { phase: 'loading', mes: '正在生成雨课堂二维码…' };
+  updateYktQrDom();
+  try {
+    const data = await api('/api/ykt/qr/new' + (force ? '?force=1' : ''), { method: 'POST' });
+    if (!data || !data.ok) throw new Error((data && data.error) || '获取雨课堂二维码失败');
+    S.ykt.qr = { phase: 'waiting', id: data.id, image: data.image, mes: '请用雨课堂 App 扫一扫', errs: 0 };
+    updateYktQrDom();
+    scheduleYktPoll(900);
+  } catch (e) {
+    S.ykt.qr = { phase: 'error', message: (e && e.message) || '雨课堂二维码加载失败' };
+    updateYktQrDom();
+  } finally {
+    S.ykt.qrStarting = false;
+  }
+}
+
+function scheduleYktPoll(delay) {
+  clearTimeout(S.ykt.timer);
+  S.ykt.timer = setTimeout(pollYktQr, delay || 900);
+}
+
+async function pollYktQr() {
+  if (S.ykt.loggedIn) return;
+  const q = S.ykt.qr;
+  if (!q || !q.id || !['waiting', 'scanned'].includes(q.phase)) return;
+  let d = null;
+  try {
+    d = await api('/api/ykt/qr/status?id=' + encodeURIComponent(q.id));
+  } catch (e) {
+    if (S.ykt.qr !== q) return;
+    q.errs = (q.errs || 0) + 1;
+    if (q.errs >= 4) {
+      S.ykt.qr = { phase: 'error', message: '查询雨课堂扫码状态失败：' + ((e && e.message) || '网络错误') };
+      updateYktQrDom();
+      return;
+    }
+    scheduleYktPoll(2200);
+    return;
+  }
+  if (S.ykt.qr !== q) return;
+  if (d.status === 'success') { onYktLoginSuccess(d); return; }
+  if (d.status === 'expired') {
+    S.ykt.qr = Object.assign({}, q, { phase: 'expired', mes: d.message || '二维码已过期，正在刷新…' });
+    updateYktQrDom();
+    clearTimeout(S.ykt.auto);
+    S.ykt.auto = setTimeout(() => { if (!S.ykt.loggedIn && S.ykt.qr && S.ykt.qr.phase === 'expired') startYktQr(false); }, 1200);
+    return;
+  }
+  if (d.status === 'totp') {
+    S.ykt.qr = Object.assign({}, q, { phase: 'error', message: d.message || '雨课堂要求动态码验证', totp: true });
+    updateYktQrDom();
+    return;
+  }
+  if (d.status === 'error') {
+    S.ykt.qr = Object.assign({}, q, { phase: 'error', message: d.message || '雨课堂登录失败，请刷新重试' });
+    updateYktQrDom();
+    return;
+  }
+  q.errs = 0;
+  const phase = d.status === 'scanned' ? 'scanned' : 'waiting';
+  const mes = d.message || (phase === 'scanned' ? '已扫码，请在雨课堂 App 上确认登录' : '请用雨课堂 App 扫一扫');
+  if (q.phase !== phase || q.mes !== mes) { q.phase = phase; q.mes = mes; updateYktQrDom(); }
+  scheduleYktPoll(phase === 'scanned' ? 500 : 400);
+}
+
+function onYktLoginSuccess(d) {
+  clearYktTimers();
+  S.ykt.loggedIn = true;
+  S.ykt.user = d.user || S.ykt.user || { name: '雨课堂用户' };
+  S.ykt.courses = d.courses || [];
+  S.ykt.host = d.host || S.ykt.host || 'hnust.yuketang.cn';
+  S.ykt.lastError = d.lastError || '';
+  S.ykt.qr = { phase: 'success' };
+  renderRoute({ scroll: false });
+  const n = S.ykt.courses.length;
+  if (S.ykt.lastError) toast('雨课堂已连接，但读取课程失败：' + String(S.ykt.lastError).slice(0, 60));
+  else toast(`雨课堂已连接！已同步 ${n} 门雨课堂课程`);
+}
+
+async function doYktLogout() {
+  if (!window.confirm('确定退出雨课堂登录吗？')) return;
+  try { await api('/api/ykt/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+  clearYktTimers();
+  S.ykt.loggedIn = false;
+  S.ykt.user = null;
+  S.ykt.courses = [];
+  S.ykt.host = '';
+  S.ykt.lastError = '';
+  S.ykt.qr = { phase: 'idle' };
+  await renderRoute({ scroll: false });
+  startYktQr(true);
+  toast('已退出雨课堂登录');
+}
+
+async function yktRefresh() {
+  try {
+    const r = await api('/api/ykt/refresh', { method: 'POST' });
+    if (r) {
+      S.ykt.loggedIn = r.loggedIn !== false;
+      S.ykt.courses = r.courses || [];
+      S.ykt.lastError = r.lastError || '';
+      S.ykt.host = r.host || S.ykt.host;
+      if (r.user) S.ykt.user = r.user;
+    }
+  } catch (e) {
+    S.ykt.lastError = '刷新失败：' + ((e && e.message) || e);
+  }
+  await renderRoute({ scroll: false });
+}
+
+function yktCourseCardHtml(c) {
+  const host = S.ykt.host || 'hnust.yuketang.cn';
+  const href = `https://${host}/v2/web/index`;
+  const initial = esc(((c.name || '雨').trim() || '雨').slice(0, 1));
+  const src = coverSrc(c);
+  const meta = [c.teacher, c.school].filter(Boolean).map(esc).join(' · ') || '雨课堂课程';
+  return `<a class="ykt-course" href="${esc(href)}" target="_blank" rel="noopener" title="在雨课堂官方页打开">
+    <div class="ykt-cover">${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="cover-initial">${initial}</span><span class="ykt-badge">雨课堂</span></div>
+    <div class="ykt-body"><h3>${esc(c.name || '未命名课程')}</h3>
+      <div class="ykt-meta">${icon('user', 'ic-sm')}${meta}</div>
+      ${c.className ? `<div class="ykt-class">${esc(c.className)}</div>` : ''}
+      <div class="ykt-open">在雨课堂打开 ${icon('external', 'ic-sm')}</div>
+    </div>
+  </a>`;
+}
+
+function yktHeaderHtml() {
+  return `<section class="sub-header">
+    <div class="wrap">
+      ${crumbsHtml([['首页', '#/'], ['雨课堂']])}
+      <div class="sub-head-row">
+        <div>
+          <div class="eyebrow">YUKETANG · 雨课堂</div>
+          <h1>雨课堂</h1>
+          <p class="sec-sub">湖科大专业版 · 用雨课堂 App 扫码登录，同步你的雨课堂课程列表；回放、作业、公告请点课程卡片去雨课堂官方页。</p>
+        </div>
+        ${S.ykt.loggedIn ? `<div class="ykt-head-actions"><button class="btn btn-outline btn-sm" type="button" data-action="ykt-refresh">${icon('refresh', 'ic-sm')} 刷新课程</button><button class="btn btn-outline btn-sm" type="button" data-action="ykt-logout">${icon('logout', 'ic-sm')} 退出雨课堂</button></div>` : ''}
+      </div>
+    </div>
+  </section>`;
+}
+
+function yktHtml() {
+  const header = yktHeaderHtml();
+  if (!S.ykt.loggedIn) {
+    return `${header}
+    <section class="section wrap" style="padding-top:26px;padding-bottom:76px">
+      ${S.ykt.lastError ? `<div class="zhs-errorbar">${icon('message', 'ic-sm')}<span>${esc(S.ykt.lastError)}</span></div>` : ''}
+      <div class="login-panel login-panel-ykt" id="yktLoginPanel">
+        <div class="login-copy">
+          <span class="login-tag">${icon('qr', 'ic-sm')} 雨课堂 · App 扫码登录</span>
+          <h3>扫一下，把雨课堂课程也收进来。</h3>
+          <p>用手机<strong>雨课堂 App</strong>扫码确认后，同步你的雨课堂在学课程列表（只读）。</p>
+          <ol class="login-steps">
+            <li><b>1</b> 打开手机雨课堂 App，点右上角「扫一扫」</li>
+            <li><b>2</b> 扫描右侧二维码，在手机上确认登录</li>
+            <li><b>3</b> 登录成功后，雨课堂课程会出现在这里</li>
+          </ol>
+          <p class="login-privacy">${icon('lock', 'ic-sm')} 登录态只保存在这台电脑本地（data/ykt_session.json）；如果首次扫码提示动态码验证，请先到 <a href="https://hnust.yuketang.cn/web" target="_blank" rel="noopener">雨课堂官方网页</a> 完成一次登录。</p>
+        </div>
+        <div class="login-qr"><div class="qr-area" id="yktQrArea">${yktQrInnerHtml()}</div></div>
+      </div>
+      <div class="ykt-note">${icon('book', 'ic-sm')} 雨课堂目前只接课程列表；课程回放、作业、公告等仍在雨课堂官方页面查看。雨课堂不是学校统一认证，需要单独用雨课堂 App 扫码。</div>
+    </section>`;
+  }
+  const courses = S.ykt.courses || [];
+  return `${header}
+  <section class="section wrap" style="padding-top:26px;padding-bottom:76px">
+    ${S.ykt.lastError ? `<div class="zhs-errorbar">${icon('message', 'ic-sm')}<span>雨课堂已连接，但课程列表没读出来：${esc(S.ykt.lastError)}</span><button class="btn btn-outline btn-xs" type="button" data-action="ykt-refresh">${icon('refresh', 'ic-sm')} 重试</button></div>` : ''}
+    <div class="ykt-summary"><span class="ykt-user">${avatarHtml(S.ykt.user || { name: '雨课堂用户' }, 34)}<span><strong>${esc((S.ykt.user && S.ykt.user.name) || '雨课堂用户')}</strong><small>已连接雨课堂 · ${esc(S.ykt.host || 'hnust.yuketang.cn')} · ${courses.length} 门课程</small></span></span><span class="ykt-sum-hint">只读课程列表；学习内容请到雨课堂官方页</span></div>
+    ${courses.length ? `<div class="ykt-grid">${courses.map(yktCourseCardHtml).join('')}</div>` : `<div class="filter-empty">雨课堂账号里暂时没有课程。<br>如果刚开学还没同步，可以点右上角「刷新课程」。</div>`}
+    <div class="ykt-note">${icon('book', 'ic-sm')} 雨课堂目前只接课程列表；回放、作业、公告等仍在雨课堂官方页面查看。点课程卡片会在新标签打开雨课堂网页版。</div>
+  </section>`;
+}
+
+async function renderYktPage() {
+  const view = document.getElementById('view');
+  view.innerHTML = yktHtml();
+  if (!S.ykt.loggedIn) {
+    if (!S.ykt.qr || !S.ykt.qr.id || ['idle', 'error', 'expired'].includes(S.ykt.qr.phase)) startYktQr(false);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* 数据加载 / 事件                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -1948,6 +2901,18 @@ function applyState(st) {
     courses: z.courses || [],
     lastError: z.lastError || '',
     qr: (S.zhs && S.zhs.qr) || { phase: 'idle' },
+  };
+  const y = (st && st.ykt) || {};
+  S.ykt = {
+    loggedIn: !!y.loggedIn,
+    user: y.user || null,
+    courses: y.courses || [],
+    host: y.host || '',
+    lastError: y.lastError || '',
+    qr: (S.ykt && S.ykt.qr) || { phase: 'idle' },
+    qrStarting: (S.ykt && S.ykt.qrStarting) || false,
+    timer: (S.ykt && S.ykt.timer) || null,
+    auto: (S.ykt && S.ykt.auto) || null,
   };
 }
 
@@ -2070,6 +3035,100 @@ document.addEventListener('click', async (ev) => {
   } else if (action === 'contact-copy-message') {
     ev.preventDefault();
     await contactCopyMessage();
+  } else if (action === 'detail-tab') {
+    ev.preventDefault();
+    const cid = trg.getAttribute('data-cid') || '';
+    const clz = trg.getAttribute('data-clz') || '';
+    const tab = trg.getAttribute('data-tab') || 'chapters';
+    const ex = extraState(cid, clz);
+    ex.tab = tab;
+    renderDetailTabArea(cid, clz);
+    if (tab !== 'chapters' && !ex[tab].requested) await loadExtra(cid, clz, tab);
+  } else if (action === 'detail-tab-retry') {
+    ev.preventDefault();
+    const cid = trg.getAttribute('data-cid') || '';
+    const clz = trg.getAttribute('data-clz') || '';
+    const tab = trg.getAttribute('data-tab') || 'chapters';
+    const ex = extraState(cid, clz);
+    ex.tab = tab;
+    ex[tab].requested = false;
+    ex[tab].data = null;
+    ex[tab].error = '';
+    renderDetailTabArea(cid, clz);
+    await loadExtra(cid, clz, tab);
+  } else if (action === 'material-folder') {
+    ev.preventDefault();
+    const cid = trg.getAttribute('data-cid') || '';
+    const clz = trg.getAttribute('data-clz') || '';
+    const id = trg.getAttribute('data-id') || '';
+    const title = trg.getAttribute('data-title') || '文件夹';
+    const ex = extraState(cid, clz);
+    const st = ex.materials;
+    st.stack = st.stack || [];
+    st.stack.push({ id, title });
+    st.requested = false;
+    st.data = null;
+    st.error = '';
+    await loadExtra(cid, clz, 'materials');
+  } else if (action === 'material-back') {
+    ev.preventDefault();
+    const cid = trg.getAttribute('data-cid') || '';
+    const clz = trg.getAttribute('data-clz') || '';
+    const ex = extraState(cid, clz);
+    const st = ex.materials;
+    if (st.stack && st.stack.length) st.stack.pop();
+    st.requested = false;
+    st.data = null;
+    st.error = '';
+    await loadExtra(cid, clz, 'materials');
+  } else if (action === 'ykt-qr-refresh') {
+    ev.preventDefault();
+    startYktQr(true);
+  } else if (action === 'ykt-logout') {
+    ev.preventDefault();
+    await doYktLogout();
+  } else if (action === 'ykt-refresh') {
+    ev.preventDefault();
+    await yktRefresh();
+    toast('已刷新雨课堂课程');
+  } else if (action === 'hnust-connect') {
+    ev.preventDefault();
+    await hnustStartConnect();
+  } else if (action === 'hnust-refresh') {
+    ev.preventDefault();
+    if (S.hnustConn.portal) S.hnustConn.portal = null;
+    await hnustRefreshConnect();
+    toast('已刷新校内数据');
+  } else if (action === 'hnust-disconnect') {
+    ev.preventDefault();
+    await hnustDisconnect();
+  } else if (action === 'notes-pick') {
+    ev.preventDefault();
+    const fi = document.getElementById('notesFile');
+    if (fi) fi.click();
+  } else if (action === 'notes-transcribe') {
+    ev.preventDefault();
+    await notesTranscribe();
+  } else if (action === 'notes-generate') {
+    ev.preventDefault();
+    await notesGenerate();
+  } else if (action === 'notes-clear') {
+    ev.preventDefault();
+    await notesClear();
+  } else if (action === 'notes-result-tab') {
+    ev.preventDefault();
+    syncNotesForm();
+    S.notes.resultTab = trg.getAttribute('data-tab') || 'notes';
+    await renderNotesPage();
+  } else if (action === 'notes-copy-md') {
+    ev.preventDefault();
+    await notesCopyMd();
+  } else if (action === 'notes-download-md') {
+    ev.preventDefault();
+    notesDownloadMd();
+  } else if (action === 'notes-copy-mermaid') {
+    ev.preventDefault();
+    await notesCopyMermaid();
   } else if (action === 'retry-detail') {
     ev.preventDefault();
     const r = S.route;

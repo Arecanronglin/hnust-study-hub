@@ -1,6 +1,8 @@
 # 湖科大学习台 · HNUST Study Hub
 
 > 湖南科技大学学生的本地一站式学习门户：**湖科大官网 / 本科生院资讯 + 学习通 + 知到（智慧树）在学课程**，一个页面全看完。
+>
+> ⭐ 如果这个项目对你有帮助，欢迎到 [GitHub 仓库](https://github.com/Arecanronglin/hnust-study-hub) 点个 **Star**，这是对我最大的鼓励！
 
 本项目是 **北京大学 All in One 改**：在开源项目 [PKU-All-in-One](https://github.com/Suiseiseki-2016/PKU-All-in-One)（北京大学教学网学习工作台，MIT 协议）的基础上，沿用其纯本地、自备 API Key 的思路，把北大 IAAA 登录与 Blackboard 取数换成了 **湖南科大公开页面抓取 + 学习通 / 知到学生端扫码登录与课程接口**，界面与交互按湖科大重做；并新增了湖科大校内系统入口、首页快捷跳转、刷课助手与「联系我」页。
 
@@ -13,30 +15,34 @@
 | 学习通扫码登录 | ✅ | 用手机学习通 App 扫码确认；无需在网页里输入账号密码 |
 | 知到（智慧树）扫码登录 | ✅ 已实测 | 用手机知到 App 扫码；会话约 24 小时，过期重扫 |
 | 我的课程（统一） | ✅ | 学习通 6 门 + 知到 1 门放同一网格；卡片带平台标识；支持 全部 / 学习通 / 知到 筛选与统一搜索 |
-| 顶部导航 | ✅ | 首页 / **学习通课程** / **知到课程** / **刷课助手** / 湖科大官网 / **联系我**；点平台直达对应课程 |
+| 顶部导航 | ✅ | 首页 / **学习通课程** / **知到课程** / **刷课助手** / **AI 笔记** / **雨课堂** / 湖科大官网 / **联系我** |
 | 联系我 | ✅ | 独立「联系我」页：GitHub 主页（@Arecanronglin / Ronglin_Are，**只给仓库入口，不逐条列仓库**）+ 两个邮箱（Gmail / QQ 邮箱）+ QQ 号；支持一键复制、写邮件、快捷留言模板、Gmail / QQ 邮箱网页写信、复制邮件内容 |
 | 学习通章节目录 | ✅ | 13 章 / 53 节（创业导论），含分组、已完成 / 待完成 / 未解锁状态；点击章节跳学习通官方页面 |
+| 学习通课程扩展 | ✅ 已实测 | 课程详情新增 5 个页签：**章节 / 资料 / 作业 / 考试 / 通知**。资料可进文件夹/下载；作业显示 已完成/未交/倒计时；考试显示状态/结束时间/时长/答卷；通知=学习通通知中心（按课程筛选）+ 课程须知。实测高数B：资料 39、作业 19（13 完成 / 6 未交）、考试 2、通知 32 条 |
+| 弹题 AI 提示 | ✅ 已实测（合成弹题） | 自动播放脚本检测到弹题会暂停视频，把题目发到 `/api/ai/hint`（用你配置的模型）显示「建议答案 + 解析」；**不会自动选择/提交**，可关「弹题AI」，也支持手动粘贴题目问 AI |
+| AI 笔记（录播/录屏 → 笔记/导图） | ✅ 已实测 | 上传 mp4/mp3/m4a/wav/webm 等 → 本地 faster-whisper(small) 转写 → 你配置的模型生成结构化 Markdown 笔记 + Mermaid 思维导图（树形渲染/源码/复制/下载 .md）。实测 37s 音频：转写 8s、笔记 4s、8 分支 28 节点 |
+| 雨课堂 | ✅ 扫码/QRC 已实测；登录后待你扫码 | 「雨课堂」页：雨课堂 App 扫码登录（本地生成二维码）+ 课程列表（只读）；课程卡片跳雨课堂官方页。首次若提示动态码验证，会引导去官方网页完成 |
+| 校内统一认证连接 | ✅ 已实现；登录待你本人点一次 | 「湖科大官网 → 校内系统」新增「连接校内」：打开独立 Edge 登录窗口 → 你本人完成 CAS 登录（不保存密码）→ 保存会话 → 尝试读取融合门户用户/今日日程/消息/待办；成功后可复用同一 profile 打开教务 / 学工 |
 | 知到课程目录 | ✅ 已实测 | 实测《中国近现代史纲要：专题及问题》：12 章 / 46 个视频，学习进度 81%，46/46 已完成；含时长与完成态（`watchState`）。AI 智慧课程显示进度/掌握度、跳知到学习页 |
 | 首页快捷跳转 | ✅ | 请假（智慧学工）、占教室（教务教室借用）、成绩查询、学生课表、考试安排、课程评价、创新学分、教学周历、智慧学工、WebVPN、融合门户、教务系统 |
-| 刷课助手（自动播放脚本） | 🧪 已写好并实测核心流程 | 学习通章节自动播放：自动点「视频」→ 静音播放 → 播完自动下一节；可调 1×/1.25×/1.5×/2×。**只模拟点击，不伪造进度、不自动答题**；仅支持学习通，有风控风险 |
+| 刷课助手（自动播放脚本） | ✅ 已实测核心流程 + 弹题 AI | 学习通章节自动播放：自动点「视频」→ 静音播放 → 播完自动下一节；可调 1×/1.25×/1.5×/2×；弹题会暂停并让 AI 给提示（不自动提交）。**只模拟点击，不伪造进度**；仅支持学习通，有风控风险 |
 | 模型 API 设置 + AI 学习助手 | ✅ | 用户自备 Key；预设 DeepSeek、豆包（火山方舟）、通义千问、智谱、月之暗面 Kimi、硅基流动、OpenAI、Ollama、自定义 OpenAI 兼容；可测试连接、结合课程进度聊天 |
 | 湖科大官网 | ✅ | 校本部官网要闻、通知公告、学术讲座、学校简介、校训、关键数据 |
 | 本科生院通知 | ✅ | 抓取 jwc.hnust.edu.cn 的评教、考试、选课等通知（已过滤潇湘学院/纯教师通知） |
-| 校内系统入口 | ✅ | 融合门户、智慧学工、WebVPN、教务系统、图书馆等官方直达（新标签页） |
+| 校内系统入口 | ✅ | 融合门户、智慧学工、WebVPN、教务系统、图书馆等官方直达（新标签页）；上方可「连接校内」复用统一认证会话 |
 | 教务服务 & 常用入口 | ✅ | 成绩查询、个人课表、考试安排、课程评价、教务系统、融合门户、图书馆等直达链接 |
 | 官网原页浏览 | ✅ | 「湖科大官网」页面内嵌 `https://www.hnust.edu.cn/`，可直接在站内浏览官网 |
 | 搜索 | ✅ | 我的课程页按课程名 / 老师 / 学校即时搜索（跨学习通 + 知到） |
-| 本地会话 | ✅ | 学习通 `data/session.json`、知到 `data/zhs_session.json`；重启服务不需要重新扫码；可分别退出 |
+| 本地会话 | ✅ | 学习通 `data/session.json`、知到 `data/zhs_session.json`、雨课堂 `data/ykt_session.json`、校内 `data/hnust_session.json`；重启服务不需要重新扫码；可分别退出 |
 | 移动端 | ✅ | 手机宽度下自动单列排版 |
 
 ### 还没做 / 下一步
 
-- **湖科大校内系统深度接入**：融合门户 / 智慧学工 / 教务 / WebVPN 都走 `cas-i.hnust.edu.cn` 统一身份认证，登录页 `X-Frame-Options: DENY`，不能直接 iframe 登录。目前是官方入口直达；要免登/抓数据需要你登录后的 HAR 会话（见「校内系统」一节）
-- 学习通的 **课程资料、作业、考试、通知** 列表（接口已调研，接下来接）
+- **湖科大校内数据**：统一认证「连接校内」已实现（独立 Edge 登录一次）；融合门户日程 / 消息 / 待办字段要等**你本人首次登录后**按真实响应校准；智慧学工待办/请假、教务成绩/课表的页面结构与接口还待登录后核对（当前先复用同一浏览器会话 + 官方入口）
 - 知到的 **作业 / 考试 / 见面课**，以及知到的自动播放（目前自动播放只适配学习通；知到课程 46/46 已看完）
-- 自动播放脚本的 **弹题 AI 提示**：目前遇到弹题/验证码/测验只提示你手动处理，不会自动答题
-- **雨课堂** 等其他平台
-- 录播 / 录屏 → 语音转写 → AI 课程笔记、思维导图（可以借鉴北京大学 All in One 的通用思路）
+- 雨课堂目前只接 **App 扫码 + 课程列表**；回放、作业、公告、微信扫码登录待接
+- 自动播放脚本的弹题 AI 只给「提示」，**不会自动选择/提交**；验证码 / 章节测验仍需手动
+- 学习通的 **课程资料预览**（目前文件走官方下载；可加 get-preview-url 在线预览）
 - 多学生同时使用（当前是「一人一机」的本地工具；要公开部署需做账号隔离与合规评估）
 
 ---
@@ -69,7 +75,7 @@ cd hnust-study-hub
 
 ## 三、使用流程（重点）
 
-1. 打开首页：顶部导航是 **首页 / 学习通课程 / 知到课程 / 刷课助手 / 湖科大官网**；右上角「扫码登录」或首页「我的课程」区域都有二维码。
+1. 打开首页：顶部导航是 **首页 / 学习通课程 / 知到课程 / 刷课助手 / AI 笔记 / 雨课堂 / 湖科大官网 / 联系我**；右上角「扫码登录」或首页「我的课程」区域都有二维码。
 2. 打开手机 **学习通 App → 右上角扫一扫** → 扫页面二维码 → 手机上点「确认登录」。
    - 页面会自动轮询，约 1–2 秒后提示「登录成功」，并同步出你的课程。
    - 二维码过期（约 4 分钟）会自动换新；也可以点「刷新二维码」。
@@ -79,20 +85,22 @@ cd hnust-study-hub
    - 知到会话约 24 小时，过期后页面会提示重新扫码；在知到课程详情右侧有「退出知到登录」。
    - 顶部「学习通课程」「知到课程」分别直达两个平台的课程；「我的课程」的所有课程页仍可切「全部 / 学习通 / 知到」标签。
 5. 点任意课程 → 课程详情页：
-   - 学习通：封面、教师、学校、任务点进度、「在学习通打开」；左侧 **课程章节目录**（13 章 / 53 节；按章分组；绿色 ✓ = 已完成；橙色 = 待完成任务点；锁 = 未解锁）；点章节在新标签页打开学习通官方章节页。
+   - 学习通：封面、教师、学校、任务点进度、「在学习通打开」；左侧 **课程内容** 有 5 个页签：**章节**（13 章 / 53 节；绿色 ✓ = 已完成；橙色 = 待完成任务点；锁 = 未解锁；点章节打开学习通官方章节页）、**资料**（39 项，可进文件夹 / 下载）、**作业**（19 条，13 完成 / 6 未交；点条目去官方作答/看成绩）、**考试**（2 场；状态/结束时间/时长/答卷）、**通知**（学习通通知中心按课程筛出的 32 条 + 课程须知）。
    - 知到：封面、教师、学校、学习进度、「在知到打开」；左侧 **课程目录**（12 章 / 46 个视频；含时长、已完成状态）；点视频在新标签页打开知到官方学习页。
    - 右侧：课程信息、原页面入口、退出/小提示。
 6. **首页快捷跳转**：横幅下面新增一排快捷入口：**请假**（智慧学工）、**占教室**（教务 · 教室借用申请）、成绩查询、学生课表、考试安排、课程评价、创新学分、教学周历、智慧学工、WebVPN、融合门户、教务系统，全部新标签直达官方系统。
-7. **刷课助手**（顶部导航）：自动播放学习通章节视频的小脚本 + 自备 API 的 AI 学习助手。用法见下文「刷课助手与 AI API」。
-8. **联系我**（顶部导航）：我的 GitHub（@Arecanronglin）、邮箱 `arecan114514@gmail.com` / `2319241613@qq.com`、QQ `2319241613`；支持一键复制邮箱、直接写邮件、快捷留言模板、Gmail / QQ 邮箱网页写信；页脚也有 GitHub 和「联系我」入口。
-9. 顶部导航切到 **湖科大官网**：
+7. **刷课助手**（顶部导航）：自动播放学习通章节视频的小脚本 + 自备 API 的 AI 学习助手。脚本里新增 **弹题 AI 提示**：遇到弹题自动暂停，把题目发给模型显示「建议答案 + 解析」，但**不会自动选择/提交**。详见「刷课助手与 AI API」。
+8. **AI 笔记**（顶部导航）：上传老师发的录播 / 录屏（或直接粘贴文稿）→ 本地 faster-whisper 转写 → 你配置的模型生成结构化笔记 + 思维导图（树形图 / Mermaid 源码 / 下载 .md）。详见「AI 笔记」。
+9. **雨课堂**（顶部导航）：用雨课堂 App 扫码登录，同步雨课堂课程列表（只读）；课程卡片跳雨课堂官方页。详见「雨课堂」。
+10. **联系我**（顶部导航）：我的 GitHub（@Arecanronglin）、邮箱 `arecan114514@gmail.com` / `2319241613@qq.com`、QQ `2319241613`；支持一键复制、写邮件、快捷留言模板、Gmail / QQ 邮箱网页写信；页脚也有 GitHub 和「联系我」入口；GitHub 卡片带「求 Star」入口。
+11. 顶部导航切到 **湖科大官网**：
    - 校园要闻、通知公告、学术讲座、本科生院通知
    - 教务服务（成绩 / 课表 / 考试 / 评教…）
-   - **湖科大 · 校内系统**：融合门户、智慧学工、WebVPN、教务系统（新标签打开；详见下文）
+   - **湖科大 · 校内系统**：顶部「**连接校内**」→ 打开独立 Edge 登录窗口 → 你本人登录一次（不保存密码）→ 保存会话并尝试读取融合门户数据；下面仍是融合门户、智慧学工、WebVPN、教务系统入口（详见下文）
    - 常用入口（官网 / 融合门户 / 教务系统 / 本科生院 / 图书馆 / 校园风光 / 校园地图 / 校历 / 智慧学工 / WebVPN）
    - 页面下方 **官网原页 · 站内浏览**：真实加载 `www.hnust.edu.cn` 首页，可以直接在站内看官网。
 
-> 湖科大页面是公开信息，**不登录也能看**；学习通 / 知到课程需要各自扫码登录后才能看。
+> 湖科大页面是公开信息，**不登录也能看**；学习通 / 知到 / 雨课堂课程需要各自扫码登录；校内数据需要你在独立 Edge 窗口完成一次统一认证登录（学习台不保存密码）。
 
 ---
 
@@ -107,6 +115,14 @@ cd hnust-study-hub
 | 知到扫码 | `user.zhihuishu.com/zhsuser/qrCodeLogin/getLoginQrImg` → `getLoginQrInfo` → `passport.zhihuishu.com/login?pwd=...&service=.../login/gologin` | 知到 App 扫码；`CASLOGC` 解析用户；会话约 24 小时，过期需重扫 |
 | 知到课程列表 | `POST onlineservice-api.zhihuishu.com/gateway/t/v1/student/course/share/queryShareCourseInfo`（HOME_KEY 加密，`{status:0,pageNo,pageSize}`）；`/student/queryStudentAICourseList`（`{status:3}`） | 共享课 `result.courseOpenDtos[]`（`secret` 即 `recruitAndCourseId`、进度 `progress`）；AI 课 `rt[]`（`schedule` 进度、`linkUrl`） |
 | 知到视频目录 | `studyservice-api.zhihuishu.com/gateway/t/v1/learning/videolist` + `queryStuyInfo`（VIDEO_KEY 加密） | 先 `GET /login/gologin?fromurl=...` 跨站登录；`videoChapterDtos[].videoLessons[].videoSmallLessons[]` 组树；`watchState` 1=完成 2=部分 0=未看 |
+| 学习通资料 | `GET mooc2-ans.chaoxing.com/mooc2-ans/coursedata/stu-datalist?courseid&clazzid&cpi&ut=s`（文件夹加 `dataId&type=1`） | 解析 `ul.dataBody_td`：`dataname/type/id/objectid/url`；文件下载 `li.operate_down a[href]`；无需 enc |
+| 学习通作业 | `GET mooc1.chaoxing.com/mooc2/work/list?courseId&classId&cpi&enc=<workEnc>` | **参数驼峰**；enc=`/api/course` 的 `workEnc`；解析 `li[data]`、`p.overHidden2`、`p.status`；进度 `已完成/总数`；自动翻页 |
+| 学习通考试 | `GET mooc1.chaoxing.com/exam-ans/mooc2/exam/exam-list?courseid&clazzid&cpi` | 解析 `goTest(...)`/`viewExamAnswer(...)`、`TestRelationInfo[examId].limitTime`；只读展示，不自动开始考试 |
+| 学习通通知 | `POST notice.chaoxing.com/pc/notice/getNoticeList`（`type=0&notice_type=0&lastValue=<cursor>&sort=0`）；课程须知 `GET mooc2-ans.chaoxing.com/mooc2-ans/mycourse/coursenotices` | 通知中心全账号流，按 `courseName` / attachment.courseId 筛本课程；翻页 `lastValue=lastGetId`；详情页 `notice.chaoxing.com/pc/notice/{id}/detail` |
+| 弹题 AI 提示 | 本机 `POST /api/ai/hint`（只允许学习通/知到 origin CORS）；Tampermonkey `GM_xmlhttpRequest` | 只返回「建议答案 + 解析」，不自动选择/提交；题面来自弹窗 iframe/题目容器/手动粘贴 |
+| AI 笔记 | 本机 `POST /api/notes/transcribe`（raw 上传）→ faster-whisper 本地；`POST /api/notes/generate` → 现有模型 API | 模型放 `D:\HNUSTStudyHub\models\small`（约 461MB，可配置 `HNUST_NOTES_MODELS`）；长文自动分段；mindmap 输出 Mermaid |
+| 雨课堂 | `hnust.yuketang.cn/api/v3/user/login/app-web-pre-info` → `app-web-login`（长轮询）→ `sessionid` → `/v2/api/web/courses/list?identity=2` | 只接课程列表；`qrcode[pil]` 本地生成二维码；动态码验证(50201/50202)会引导去官方网页 |
+| 融合门户 | `i.hnust.edu.cn` → CAS → `localStorage.token` + `isLogin`；`/portal-api/*`、`authx-service.../personal/api/v1/personal/user/info` 用 `X-Id-Token` | 由独立 Edge profile 登录一次（`hnust_connect.py`）；只读调用今日日程/周教学周/事件/消息/待办；字段首次登录后校准 |
 | 湖科大官网资讯 | `https://www.hnust.edu.cn/` | 解析 `ul.m-list1`（要闻 / 通知）、`ul.m-list4`（讲座） |
 | 本科生院通知 | `https://jwc.hnust.edu.cn/` | 解析 `ul.m-list4`（通知）、`ul.m-list1`（学生服务入口） |
 | 官网原页 | `https://www.hnust.edu.cn/` | iframe 直接加载；加载失败/变慢会自动提示改用新窗口 |
@@ -122,24 +138,32 @@ HNUST 资讯缓存在 `data/hnust_cache.json`，30 分钟自动刷新；抓取�
 ├─ server.py                 FastAPI 后端：状态、扫码登录、课程/资讯接口、静态页面
 ├─ chaoxing.py               学习通接口：扫码登录、课程列表、进度、章节目录解析
 ├─ zhihuishu.py              知到（智慧树）接口：扫码登录、共享课/AI 课列表、视频目录与完成态
+├─ notes.py                  AI 笔记：本地 faster-whisper 转写 + 长文分段 + 笔记/Mermaid 思维导图
+├─ yuketang.py               雨课堂：App 扫码登录（二维码/长轮询）+ 课程列表
+├─ hnust_connect.py          湖科大统一认证：独立 Edge 登录一次 → 保存会话 → 门户只读数据
 ├─ hnust.py                  湖南科技大学公开页面抓取与解析
 ├─ static/
 │  ├─ index.html             单页应用外壳 + SVG 图标 sprite
 │  ├─ style.css              全部样式（松柏绿 + 暖金 + 米白纸感；响应式）
-│  ├─ app.js                 原生 JS 单页：hash 路由、扫码轮询、课程/资讯渲染、刷课助手 & AI 对话
-│  ├─ hnust-study-autoplay.user.js  学习通自动播放 Tampermonkey 脚本（刷课助手页下载）
+│  ├─ app.js                 原生 JS 单页：hash 路由、扫码轮询、课程/资讯/扩展页签/AI 笔记/雨课堂/校内连接
+│  ├─ hnust-study-autoplay.user.js  学习通自动播放 + 弹题 AI 提示 Tampermonkey 脚本（刷课助手页下载）
 │  ├─ img/                   校徽 logo、校园照片（来自湖南科技大学官网）
 │  └─ covers/                学习通课程封面（登录后自动下载缓存）
 ├─ preview/                  界面预览截图（见文末）
 ├─ data/
 │  ├─ session.json           学习通登录 Cookie（敏感！不要转发；登录后生成）
 │  ├─ zhs_session.json       知到登录 Cookie（敏感！不要转发；约 24h 过期）
+│  ├─ ykt_session.json       雨课堂登录 Cookie（敏感！不要转发）
+│  ├─ hnust_session.json     湖科大统一认证会话 storage_state（敏感！不要转发）
+│  ├─ hnust_portal_sample.json 融合门户首次登录响应样本（敏感，仅本地适配用）
 │  ├─ ai_config.json         用户自备的模型 API 配置 / Key（敏感！设置后生成）
-│  ├─ github_cache.json      GitHub 公开资料 / 仓库缓存
+│  ├─ github_cache.json      GitHub 公开资料缓存
 │  ├─ hnust_cache.json       湖科大资讯缓存
+│  ├─ notes_tmp/             上传音频的临时转写文件（用完即删）
 │  ├─ debug/                 章节解析失败时的页面快照（排查用）
 │  └─ server.out.log / server.err.log
-├─ .venv/                    Python 运行环境（fastapi / uvicorn / httpx / lxml / pycryptodome）
+├─ D:\HNUSTStudyHub\models    本机 faster-whisper 模型（small/base，约 461MB；不在仓库内）
+├─ .venv/                    Python 运行环境（fastapi / uvicorn / httpx / lxml / pycryptodome / faster-whisper / av / qrcode）
 ├─ 启动.bat                  双击启动（ASCII 安全，内部调用 start.ps1）
 ├─ start.ps1                 启动逻辑：检测服务 / 首次建环境 / 打开浏览器 / 起服务
 ├─ 停止服务.bat              双击停止（结束 8792 监听进程）
@@ -151,10 +175,13 @@ HNUST 资讯缓存在 `data/hnust_cache.json`，30 分钟自动刷新；抓取�
 
 ## 六、隐私与安全
 
-- **扫码登录**：不保存学号、密码；登录后的学习通 Cookie 存在本机 `data/session.json`，知到 Cookie 存在 `data/zhs_session.json`。
-- 页面上的头像/封面来自学习通 / 知到公开 CDN；抓不到时会用姓名首字/渐变兜底。
-- 这两个会话文件相当于登录态：**不要发给别人**；在公共电脑使用完请点右上角退出按钮，知到可在知到课程详情右侧「退出知到登录」。
+- **扫码登录**：不保存学号、密码；登录后的学习通 Cookie 存在本机 `data/session.json`，知到 Cookie 存在 `data/zhs_session.json`，雨课堂 Cookie 存在 `data/ykt_session.json`。这三个都是扫码登录，不需要输入密码。
+- **校内统一认证**：`data/hnust_session.json` 保存登录后的 token/cookie（敏感）；通过独立 Edge profile（`%LOCALAPPDATA%\HNUSTStudyHub\edge-profile`）让你本人登录，**不保存密码**、不读取你日常 Edge 的 Cookie。`data/hnust_portal_sample.json` 是首次登录的门户响应样本，仅用于本地字段适配。
+- 页面上的头像/封面来自学习通 / 知到 / 雨课堂公开 CDN；抓不到时会用姓名首字/渐变兜底。
+- 会话文件相当于登录态：**不要发给别人**；在公共电脑使用完请点退出按钮（知到在详情右侧、雨课堂在页面右上、校内点「断开」）。
 - 知到会话有效期约 24 小时（`jt-cas`），过期需重新扫码。不要在同一账号上频繁多开（知到有单点登录/异常检测）。
+- **AI 笔记**：音频/视频只在本机转写（faster-whisper，模型在 `D:\HNUSTStudyHub\models`），不会上传；只有转写后的文稿会发给你配置的模型生成笔记。上传的临时文件在转写后立即删除。笔记/思维导图只存在当前页面内存，刷新即清空（可下载 .md）。
+- **弹题 AI**：检测到弹题时会把题面文字发给你配置的模型 `/api/ai/hint`；只显示提示，**不会自动选择或提交**。`/api/ai/hint` 只对学习通 / 知到来源开放 CORS。
 - `data/ai_config.json` 保存你填的模型 Base URL / 模型名 / API Key（明文，仅本机）；它等同于你的模型账户凭据，**不要发给别人**。不想留就清空该文件或换 Key。AI 对话记录只存在当前页面内存，刷新即清空。
 - 学习通 / 知到接口部分**只读取数据**，不做自动签到、自动答题、自动交作业；「刷课助手」是另一个可选脚本（只模拟点击播放/下一节，不篡改接口数据，不自动答题），平台规则禁止刷课、有风控风险，详见第八节。
 - 「联系我」页的邮箱、QQ、GitHub 是用户本人提供的公开联系方式；GitHub 资料来自 GitHub 公开 API；留言只在浏览器本地拼成邮件，不经过本工具服务器。
@@ -187,7 +214,16 @@ A：知到二维码过期较快，页面会自动换新；确认手机知到 App
 A：分享课（`queryShareCourseInfo` 返回的 `secret`）走 `videolist` 可读目录；AI 智慧课程只显示进度、掌握度并跳知到学习页。若分享课读不到，把页面错误提示发我。
 
 **Q：刷课脚本怎么用？安全吗？**
-A：打开「刷课助手」下载 `hnust-study-autoplay.user.js`，装好篡改猴后在「添加新脚本」里粘贴保存，再打开学习通章节页点右下角「▶ 自动播放」。它只模拟点击「视频 → 播放 → 下一节」，不改接口数据、不自动答题。**平台规则禁止刷课，自动化有风控/封号风险**，请自己判断；遇到弹题、验证码、测验、未解锁章节会停，需要手动处理。目前只适配学习通。
+A：打开「刷课助手」下载 `hnust-study-autoplay.user.js`，装好篡改猴后在「添加新脚本」里粘贴保存，再打开学习通章节页点右下角「▶ 自动播放」。它只模拟点击「视频 → 播放 → 下一节」，不改接口数据、不自动选择/提交答案。遇到弹题会暂停并把题目发给 AI 出「建议答案 + 解析」（需自己选、自己交），验证码、测验、未解锁章节会停，需手动处理。**平台规则禁止刷课，自动化有风控/封号风险**，请自己判断；目前只适配学习通。
+
+**Q：AI 笔记上传了没反应 / 转写很慢？**
+A：先看页面顶部两个状态：`本地转写就绪 · faster-whisper small` 与 `模型 deepseek-chat`。第一次转写要加载模型（约几秒）；10 分钟音频可能要几分钟，页面会显示「正在转写…」，别关页面。若提示未安装 faster-whisper：重跑 `启动.bat` 会按 requirements 安装（`faster-whisper`、`av<19`、`zhconv`）；模型在 `D:\HNUSTStudyHub\models\small`，没有会自动下载或可在「刷课助手」用 HTTP ASR。webm/mp4 若解码失败，转成 wav 再传。
+
+**Q：点「连接校内」后窗口没出现 / 登录后没数据？**
+A：点完应弹出一个独立 Edge 窗口（标题「湖南科技大学统一身份认证」）；若没出现，看 `data/hnust_connect_status.json` 与 `data/server.err.log`。登录后窗口会自动关闭、页面显示「校内已连接」。若只显示已连接但没有日程/消息：这是首次登录字段尚未校准，把 `data/hnust_portal_sample.json` 的情况告诉我（不要发 token/cookie），我来改解析。会话过期时重新点「连接校内」即可（独立 profile 可能免密）。
+
+**Q：雨课堂扫码后提示动态码 / 没登录成功？**
+A：雨课堂首扫新设备可能返回 50201/50202（动态码验证/绑定）。按页面提示到 <https://hnust.yuketang.cn/web> 完成一次官方登录，再回「雨课堂」页刷新二维码重扫。目前只接课程列表；课程回放/作业仍在雨课堂官方页。
 
 **Q：AI 设置里「测试连接」失败怎么办？**
 A：优先检查 Base URL（多数服务要带 `/v1` 或 `/v3`，智谱是 `/api/paas/v4`）、模型名是否在控制台可用、Key 是否复制完整、账户是否有额度。OpenAI 兼容服务都能用「自定义」；Ollama 本地不需要 Key。错误信息会显示在按钮旁边（如 HTTP 401 / 404 / 余额不足），改完再点测试。
@@ -201,19 +237,29 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 
 ### 自动播放脚本（学习通）
 
-文件：[`static/hnust-study-autoplay.user.js`](static/hnust-study-autoplay.user.js)（v0.1，Tampermonkey 用户脚本，只在 `studentstudy` 章节页运行）。
+文件：[`static/hnust-study-autoplay.user.js`](static/hnust-study-autoplay.user.js)（v0.2，Tampermonkey 用户脚本，只在 `studentstudy` 章节页运行）。
 
 1. Edge 安装 **篡改猴（Tampermonkey）** 扩展；
 2. 打开 <http://127.0.0.1:8792/#/study> → 点「下载脚本」；在篡改猴管理面板「添加新脚本」→ 粘贴 → 保存（或点「复制脚本」再粘贴）；
 3. 打开学习通任意课程的**章节页**（`mooc1.chaoxing.com/.../studentstudy...`），右下角出现「湖科大 · 自动播放」面板；
-4. 点「▶ 自动播放」：自动点「视频」页签 → 静音播放 → 播完自动进下一节（通过右侧目录点下一节）；面板里可调 1× / 1.25× / 1.5× / 2×、静音、自动下一节、随时停止。
+4. 点「▶ 自动播放」：自动点「视频」页签 → 静音播放 → 播完自动进下一节（通过右侧目录点下一节）；面板里可调 1× / 1.25× / 1.5× / 2×、静音、自动下一节、弹题AI、随时停止。
+5. 弹题：见下一小节。
 
 **边界（重要）**：
-- 只模拟点击播放与切到下一节，**不调用/不篡改进度接口、不伪造学习时长、不自动答题、不碰考试**；
+- 只模拟点击播放与切到下一节，**不调用/不篡改进度接口、不伪造学习时长、不自动选择或提交答案、不碰考试**；
 - 平台规则禁止刷课，自动化有风控 / 封号风险，是否使用请自行判断；
-- 遇到弹题、验证码、章节测验、未解锁章节会停下来提示，需要你手动处理（脚本只负责视频）；
+- 弹题会暂停并显示 AI 提示（需要你自己选、自己交）；验证码、章节测验、未解锁章节仍需手动处理；
 - 目前**只适配学习通**；知到的视频目录、46/46 进度已接在知到课程里，暂不做知到自动播放；
 - 实测（2026-12-24）：在已完成的 1.1 / 1.2 视频上验证了「自动点视频页签 → 静音 1.5× 播放 → 播完点右侧目录下一节」；未解锁章节会停止。
+
+### 弹题 AI 提示
+
+脚本会监控学习通弹题 iframe（`#popFrameId` / 题目容器）：检测到题目文本（单选/多选/判断、选项 A-D 等）就**暂停视频**，把题面发给本机 `POST /api/ai/hint`（用你在「刷课助手」配置的模型），面板显示：
+
+- **【建议答案】…**
+- **【解析】…**
+
+面板上有「✨ AI 提示」按钮（关掉「弹题AI」时可手动点）、「忽略」和「手动粘贴题目问 AI」。**脚本不会自动点选项、不会提交**；提示仅供参考，选哪个、交不交仍由你本人决定。已用注入的合成弹题 + DeepSeek 实测：检测 → 暂停 → 请求 `/api/ai/hint` → 显示「建议答案 + 解析」→ 移除弹题后恢复播放。真实学习通弹题 DOM 尚未触发到（当前账号视频无弹题）；如遇到检测不到，直接用「手动粘贴题目问 AI」。
 
 ### 模型 API 设置（用户自备 Key）
 
@@ -239,7 +285,22 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 
 ---
 
-## 九、联系我（GitHub / 邮箱）
+## 九、AI 笔记（录播 / 录屏 → 转写 → 笔记 / 思维导图）
+
+顶部导航 **AI 笔记**（`#/notes`）。实测流程（2026-12-24）：
+
+1. 点「选择音频 / 视频文件」（支持 mp4 / webm / mp3 / m4a / wav / ogg / flac / mov / mkv，≤320MB）；可选课程与标题；
+2. 点「上传并转写」→ 文件 raw 上传到本机 `POST /api/notes/transcribe` → **本地 faster-whisper（small, CPU int8）** 转写；音频不出本机；
+3. 转写文稿会出现在文本框里（可修改、可手动粘贴文稿）→ 点「用这份文稿生成笔记 & 思维导图」→ `POST /api/notes/generate` → 你配置的模型输出结构化 Markdown + Mermaid 思维导图；
+4. 右侧可切「📝 笔记」「🌳 思维导图」（本地树形渲染，不依赖外网 Mermaid）、「Mermaid 源码」；可复制 Markdown / 下载 `.md` / 复制 Mermaid。
+
+实测数据：37s TTS 讲课音频，本地 small 转写 **约 8s / 177 字**；DeepSeek 生成 **约 4s / 1318 字笔记、8 个分支 28 节点**；`mindmap_info.spec_ok=true`。模型放在 `D:\HNUSTStudyHub\models\small`（约 461MB；本机也保留了 base）。可用环境变量 `HNUST_NOTES_MODELS` 改模型根目录；没装 faster-whisper 时可在 `data/asr_config.json` 配 OpenAI 兼容 `/audio/transcriptions`（`NOTES_ASR_*`），或直接粘贴文稿只做整理。
+
+**限制**：仅实测 WAV；webm/mp3/mp4 走 PyAV 解码（若失败请转 WAV）；真实课堂噪声/口音准确率未验证；转写同音错字由 LLM 结合上下文纠正（可能误改，建议保留原文对照）；长文 >12000 字自动分段（最多 6 段约 72000 字，更长会均匀抽样并在结果标记 `truncated`）；`av` 必须 `<19`（见 requirements）。
+
+---
+
+## 十、联系我（GitHub / 邮箱）
 
 顶部导航最后一页「联系我」+ 页脚入口。
 
@@ -258,9 +319,9 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 
 ---
 
-## 十、湖科大校内系统（智慧学工 / WebVPN / 融合门户 / 教务）
+## 十一、湖科大校内系统（智慧学工 / WebVPN / 融合门户 / 教务）
 
-页面上的「湖科大 · 校内系统」目前是 **官方入口直达（新标签页）**。研究结论（2026-12-24 只读实测）：
+「湖科大官网 → 校内系统」现在有两种用法：**① 顶部「连接校内」**——打开独立 Edge 登录窗口，你本人登录一次统一认证，学习台保存会话并读取融合门户只读数据；**② 下面四个官方入口**仍可新标签直接打开。研究结论（2026-12-24 只读实测 + 静态分析）：
 
 | 系统 | 认证 | 能否 iframe | 要接数据需要什么 |
 | --- | --- | --- | --- |
@@ -271,22 +332,42 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 
 **为什么不直接内嵌登录**：CAS 登录页返回 `X-Frame-Options: DENY`，WebVPN 还要过浏览器指纹；强行 iframe 会白屏或登录失败。这是平台安全设计，不建议绕过。
 
-**想把这些也接成「学习台里直接看」**：需要你**已经登录**的会话，最省事是给我一份 HAR：
-1. 在 Edge 里打开 <https://i.hnust.edu.cn/> 登录融合门户（学号 + 密码 / 手机动态码 / 扫码均可）；
-2. 再依次打开一次智慧学工、教务、WebVPN；
-3. F12 → Network → 勾「保留日志」→ 清空记录（Ctrl+L）→ 重新点开上述页面各一次 → 导出 **含敏感数据的 HAR**（设置→偏好设置→网络→允许生成包含敏感数据的 HAR；导出时选「包含敏感数据」）；
-4. 文件只放本机，把路径发我。**不要发账号密码**；HAR 含登录态，处理完可删。
-5. 告诉我先接哪个：智慧学工（待办 / 通知 / 事务）、教务（成绩 / 课表 / 考试）、还是 WebVPN 内网入口。
+### 连接校内（统一认证会话）
 
-> 当前版本没有自动登录湖科大统一身份认证，也没有保存任何 HNUST 密码。CAS 支持扫码，但需要先用手机「湖南科大 APP / 企业微信」扫；如要做成学习台里的二维码登录，也可以再研究（登录页在扫码流程上仍可能被 CAS 拒绝嵌入）。
+- 点「**连接校内（打开 Edge 登录）**」→ 后端启动 `hnust_connect.py`，用**独立 Edge 持久化 profile**（`%LOCALAPPDATA%\HNUSTStudyHub\edge-profile`）打开 `https://i.hnust.edu.cn/`，自动跳 `cas-i.hnust.edu.cn`。
+- 你在窗口里**自己登录**（账号密码 / 手机动态码 / 企业微信 / 扫码均可）；学习台不读不存密码、不碰你日常 Edge 的 Cookie。
+- 登录成功判定：`i.hnust.edu.cn` 上 `localStorage.token` 非空且 cookie 含 `isLogin`；随后保存 `data/hnust_session.json` 并关闭窗口。
+- 会话保存后，`GET /api/hnust/portal` 用 `X-Id-Token`（原始 JWT，不是 Bearer）+ `X-Device-Info/X-Terminal-Info: PC` 只读调用：
+  - `authx-service-i.hnust.edu.cn/personal/api/v1/personal/user/info`（用户信息）
+  - `i.hnust.edu.cn/portal-api/v1/calendar/share/schedule/getTodaySchedule`、`getWeekOfTeaching`、`getEvents`（今日/近期日程）
+  - `message-service-i.hnust.edu.cn/.../listMessageRecordIsReadCount`（未读数）
+  - `transaction-i.hnust.edu.cn/ttc/v1/transaction/myTodo`（待办，参数待实登核对）
+- 页面会显示「校内已连接」+ 能解析出的姓名 / 未读数 / 今日日程 / 待办，并给出「打开融合门户 / 成绩查询 / 智慧学工」的同会话 SSO 链接。原始响应保存在 `data/hnust_portal_sample.json`（敏感，仅本地适配用）。
+- **当前状态**：登录窗口、状态轮询、会话保存、token 读取、门户接口调用都已实现并通过到 CAS 页面 / 未登录接口的实测；**真实登录后的响应字段与 TTC/消息参数尚未验证**（需要你本人首次登录一次）。首次登录后可能还要按真实响应微调日程/待办解析；若只拿到「已连接」没有数据，点「刷新数据」并把现象告诉我，我再校准。
+- **智慧学工 / 教务 / WebVPN**：它们的登录页 CAS 禁 iframe，所以仍用新标签官方入口；同一独立 profile 下（点连接后打开的 Edge 窗口已关闭，profile 保留）可再自动带登录态，但学工待办/请假、教务成绩/课表的页面与接口仍需登录后逐个核对，首版不承诺；WebVPN 另有浏览器指纹与独立票据，首版不做，入口保留。
+- **为什么不用 HAR 了**：你不必再手工导 HAR；独立 Edge 登录一次即可。若某些字段/接口需要更细的抓包，可再看 `hnust_portal_sample.json`。
+
+> 当前版本没有自动登录湖科大统一身份认证，也没有保存任何 HNUST 密码；登录由你本人在独立 Edge 窗口完成。
 
 ---
 
-## 十一、界面预览
+## 十二、雨课堂（App 扫码 + 课程列表）
 
-> 以下截图均为 2026-12-24 真实扫码登录后的界面：学习通 6 门、知到 1 门、任务点进度、53 节学习通目录、46 个知到视频均来自实时数据。
+顶部导航 **雨课堂**（`#/ykt`）。接入 `hnust.yuketang.cn`（湖科大 Pro 租户，失败兜底 `www.yuketang.cn`）：
 
-| 首页（未登录 · 扫码区） | 首页（已登录 · 含快捷跳转 / 双平台课程） |
+- 扫码：`GET /api/v3/user/login/app-web-pre-info` 取 `qrContent/token` → 后端用 `qrcode[pil]` 本地生成 570×570 PNG → 前端展示；`POST /api/v3/user/login/app-web-login {"token"}` 长轮询（后端每次 7s，前端续轮询）→ 成功写 `sessionid`（`data/ykt_session.json`）→ `GET /api/v3/user/basic-info` 校验 → `GET /v2/api/web/courses/list?identity=2`。
+- 页面：未登录 → 蓝色雨课堂扫码面板；已登录 → 账号 + 课程卡片（名称/班级/教师/学校，卡片跳雨课堂官方页）+「刷新课程」「退出雨课堂」。
+- 实测：二维码生成（hnust 与 www 均通）、长轮询 7s 返回 waiting、无 session 课程接口抛 `YktAuthError`；**真实扫码成功/课程字段待你本人扫一次验证**。
+- 首次扫可能触发 `50201/50202`（动态码验证 / 绑定设备）：页面会提示去 <https://hnust.yuketang.cn/web> 完成一次，再回来重新扫码。
+- 目前只做 **课程列表**；回放、作业、公告、微信扫码未接。雨课堂**不是**学校统一认证，需要单独用雨课堂 App 扫码。
+
+---
+
+## 十三、界面预览
+
+> 以下截图均为 2026-12-24 真实数据界面（预览里的账号名已替换为「同学」，不暴露真名）：学习通 6 门、知到 1 门、高数B 资料 39 / 作业 19 / 考试 2 / 通知 32；AI 笔记用 37s 测试音频生成。
+
+| 首页（未登录 · 扫码区） | 首页（已登录 · 快捷跳转 / 双平台课程） |
 | --- | --- |
 | ![首页未登录](preview/01-home-logged-out.png) | ![首页已登录](preview/02-home-logged-in.png) |
 
@@ -294,11 +375,23 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 | --- | --- |
 | ![我的课程](preview/03-courses.png) | ![课程详情](preview/04-course-detail.png) |
 
-| 知到课程详情 · 46 个视频 / 12 章（真实数据） | 刷课助手 · 自动播放脚本 + 模型 API + AI 学习助手 |
+| 课程扩展 · 作业页签（高数B：19 条 13 完成 / 6 未交） | 知到课程详情 · 46 个视频 / 12 章（真实数据） |
 | --- | --- |
-| ![知到课程详情](preview/13-zhs-detail.png) | ![刷课助手](preview/14-study-helper.png) |
+| ![作业页签](preview/16-course-works.png) | ![知到课程详情](preview/13-zhs-detail.png) |
 
-| 联系我 · GitHub + 邮箱 + 快速留言 |
+| AI 笔记 · 转写 + 结构化笔记（37s 音频 → 1318 字） | AI 笔记 · 思维导图（树形渲染，8 分支 28 节点） |
+| --- | --- |
+| ![AI 笔记](preview/17-notes.png) | ![思维导图](preview/18-mindmap.png) |
+
+| 雨课堂 · App 扫码登录页 | 校内系统 · 连接校内（独立 Edge 登录一次） |
+| --- | --- |
+| ![雨课堂](preview/19-ykt.png) | ![连接校内](preview/20-hnust-connect.png) |
+
+| 刷课助手 · 自动播放 + 弹题 AI + 模型 API + AI 助手 | 知到课程详情 · 46 个视频 / 12 章（真实数据） |
+| --- | --- |
+| ![刷课助手](preview/14-study-helper.png) | ![知到课程详情](preview/13-zhs-detail.png) |
+
+| 联系我 · GitHub + 邮箱 + 快速留言 + 求 Star |
 | --- |
 | ![联系我](preview/15-contact.png) |
 
@@ -330,7 +423,7 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 
 ---
 
-## 十二、参考
+## 十四、参考
 
 - 湖南科技大学官网：<https://www.hnust.edu.cn/> ｜ 本科生院：<https://jwc.hnust.edu.cn/>
 - 知到（智慧树）学生端协议参考（2026-10 ~ 2026-12 仍可用的公开项目）：
@@ -347,7 +440,7 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 
 ---
 
-## 十三、许可
+## 十五、许可
 
 本项目采用 [MIT License](LICENSE) 开源。
 

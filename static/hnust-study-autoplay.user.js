@@ -7,7 +7,9 @@
 // @match        https://mooc1.chaoxing.com/mooc-ans/mycourse/studentstudy*
 // @match        https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentstudy*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
+// @connect      localhost
 // ==/UserScript==
 
 (function () {
@@ -18,8 +20,13 @@
   if (!/\/mycourse\/studentstudy/.test(location.pathname)) return;
 
   const LS_KEY = 'hnust_autoplay_v1';
-  const DEFAULTS = { enabled: false, muted: true, speed: 1.5, autoNext: true };
+  const DEFAULTS = { enabled: false, muted: true, speed: 1.5, autoNext: true, autoHint: true };
   let cfg = loadCfg();
+  let currentQuizKey = '';
+  let dismissedQuizKey = '';
+  let quizHideTimer = null;
+  let aiBusy = false;
+  let manualQuizOpen = false;
   let timer = null;
   let currentVideo = null;
   let currentDoc = null;
@@ -169,9 +176,191 @@
     }
   }
 
+  /* ---------------- 弹题 AI 提示：只给参考，不自动选择/提交 ---------------- */
+
+  function isVisible(el) {
+    try {
+      if (!el) return false;
+      var s = window.getComputedStyle(el);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    } catch (e) { return false; }
+  }
+
+  function quizLike(text) {
+    if (!text) return false;
+    var t = String(text).replace(/[ \t]+/g, ' ').trim();
+    if (t.length < 12 || t.length > 3500) return false;
+    if (/播放速度|字幕设定|清晰度|倍速/.test(t) && !/单选题|多选题|判断题|下列|以下/.test(t)) return false;
+    var marks = 0;
+    if (/[A-DＡ-Ｄ][．.、:：)）]/.test(t)) marks += 1;
+    if (/(单选题|多选题|判断题|填空题|简答题|不定项|选择题|弹题)/.test(t)) marks += 1;
+    if (/[（(]\s*[）)]/.test(t)) marks += 1;
+    if (/[?？]/.test(t)) marks += 1;
+    if (/(下列|以下|正确|错误|关于|属于|不属于|是指|含义|特征|主要|原因|方法)/.test(t)) marks += 1;
+    return marks >= 2;
+  }
+
+  function findQuizText() {
+    var docs = collectDocs();
+    var i, j, k;
+    // 1) 弹窗 iframe（#popFrameId / #hidePopFrameId / 题目页）
+    for (i = 0; i < docs.length; i++) {
+      var ifr = [];
+      try { ifr = docs[i].querySelectorAll('iframe#popFrameId, iframe#hidePopFrameId, iframe[src*="question"], iframe[src*="exam"], iframe[src*="work"], iframe[src*="pop"]'); } catch (e) { ifr = []; }
+      for (j = 0; j < ifr.length; j++) {
+        var f = ifr[j];
+        if (!isVisible(f)) continue;
+        try {
+          var cd = f.contentDocument;
+          if (cd && cd.body) {
+            var tx = (cd.body.innerText || '').trim();
+            if (quizLike(tx)) return tx.slice(0, 5000);
+          }
+        } catch (e) { /* 跨域 iframe 跳过 */ }
+      }
+    }
+    // 2) 任何可见的题目容器（取文本最短的候选，避免拿到整页外壳）
+    var best = null;
+    var bestLen = 999999;
+    for (k = 0; k < docs.length; k++) {
+      var els = [];
+      try { els = docs[k].querySelectorAll('[class*="question"],[id*="question"],[class*="exam"],[id*="exam"],[class*="quiz"],[class*="timu"],[class*="subject"],[class*="pop"]'); } catch (e) { els = []; }
+      for (var m = 0; m < els.length; m++) {
+        var el = els[m];
+        if (!isVisible(el)) continue;
+        var txt = '';
+        try { txt = (el.innerText || '').trim(); } catch (e) { continue; }
+        if (!quizLike(txt)) continue;
+        if (txt.length < bestLen) { best = el; bestLen = txt.length; }
+      }
+    }
+    return best ? (best.innerText || '').trim().slice(0, 5000) : '';
+  }
+
+  function localPost(path, data, onOk, onErr) {
+    var url = 'http://127.0.0.1:8792' + path;
+    var body = JSON.stringify(data);
+    function handle(xhr) {
+      var j = null;
+      try { j = JSON.parse(xhr.responseText); } catch (e) { j = null; }
+      if (j && j.ok) onOk(j); else onErr((j && j.error) || ('HTTP ' + (xhr.status || '?') + ' · 请确认湖科大学习台在运行'));
+    }
+    try {
+      if (typeof GM_xmlhttpRequest === 'function') {
+        GM_xmlhttpRequest({
+          method: 'POST', url: url, headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          data: body, timeout: 100000,
+          onload: handle,
+          onerror: function () { onErr('连不上本机 127.0.0.1:8792（湖科大学习台要开着）'); },
+          ontimeout: function () { onErr('AI 请求超时'); }
+        });
+        return;
+      }
+    } catch (e) { /* fallthrough fetch */ }
+    fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: body })
+      .then(function (r) { return r.json().then(function (j) { if (j && j.ok) onOk(j); else onErr((j && j.error) || ('HTTP ' + r.status)); }); })
+      .catch(function (e) { onErr('连不上本机 127.0.0.1:8792：' + (e && e.message ? e.message : e)); });
+  }
+
+  function setQuizAnswer(text, tone) {
+    if (!panel) return;
+    var ans = panel.querySelector('[data-hp-ai-answer]');
+    var st = panel.querySelector('[data-hp-ai-state]');
+    if (ans) {
+      ans.style.display = text ? 'block' : 'none';
+      ans.textContent = text || '';
+      ans.scrollTop = 0;
+      ans.style.color = tone === 'err' ? '#a2402f' : '#2a2a1f';
+    }
+    if (st) st.textContent = tone === 'err' ? '请求失败' : (text ? '仅供参考 · 不自动提交' : '');
+  }
+
+  function askHint(question, manual) {
+    if (aiBusy) return;
+    if (!question || !question.trim()) return;
+    aiBusy = true;
+    if (panel) {
+      var ans = panel.querySelector('[data-hp-ai-answer]');
+      var st = panel.querySelector('[data-hp-ai-state]');
+      if (ans) { ans.style.display = 'block'; ans.style.color = '#6b5b3a'; ans.textContent = 'AI 正在思考这道题…'; }
+      if (st) st.textContent = '思考中…';
+    }
+    localPost('/api/ai/hint', { question: question.trim().slice(0, 6000) }, function (j) {
+      aiBusy = false;
+      setQuizAnswer(j.content || '（AI 没有返回内容）', 'ok');
+    }, function (msg) {
+      aiBusy = false;
+      setQuizAnswer('AI 提示失败：' + msg + '\n（请检查「刷课助手」里的模型 API 设置）', 'err');
+    });
+  }
+
+  function showQuiz(text, manual) {
+    if (!panel) return;
+    var box = panel.querySelector('[data-hp-quiz]');
+    var qEl = panel.querySelector('[data-hp-quiz-q]');
+    var title = panel.querySelector('[data-hp-quiz-title]');
+    if (!box || !qEl) return;
+    if (manual) {
+      manualQuizOpen = true;
+    } else {
+      currentQuizKey = text.slice(0, 240);
+      manualQuizOpen = false;
+    }
+    var changed = qEl.textContent !== text;
+    box.style.display = 'block';
+    if (title) title.textContent = manual ? '手动提问 · 题目' : '检测到弹题（已暂停视频）';
+    if (changed) { qEl.textContent = text || ''; qEl.scrollTop = 0; }
+    if (cfg.enabled) {
+      try { if (currentVideo && !currentVideo.paused) currentVideo.pause(); } catch (e) { /* ignore */ }
+      setStatus(manual ? '已把题目发给 AI，请稍等…' : '检测到弹题，已暂停视频；AI 提示仅供参考。', 'warn');
+    }
+    if (manual || cfg.autoHint) askHint(text, !!manual);
+  }
+
+  function hideQuiz() {
+    manualQuizOpen = false;
+    if (!panel) return;
+    var box = panel.querySelector('[data-hp-quiz]');
+    if (box) box.style.display = 'none';
+    var ans = panel.querySelector('[data-hp-ai-answer]');
+    if (ans) { ans.textContent = ''; ans.style.display = 'none'; }
+    var st = panel.querySelector('[data-hp-ai-state]');
+    if (st) st.textContent = '';
+  }
+
+  function checkQuiz() {
+    if (!cfg.enabled) return;
+    if (manualQuizOpen) return;
+    var t = findQuizText();
+    if (t) {
+      var key = t.slice(0, 240);
+      if (key === dismissedQuizKey) return;
+      if (key !== currentQuizKey) showQuiz(t, false);
+    } else {
+      if (currentQuizKey) {
+        currentQuizKey = '';
+        clearTimeout(quizHideTimer);
+        quizHideTimer = setTimeout(function () {
+          if (!manualQuizOpen && !findQuizText()) {
+            hideQuiz();
+            if (cfg.enabled) setStatus('弹题已关闭，继续播放。');
+          }
+        }, 1400);
+      }
+      dismissedQuizKey = '';
+    }
+  }
+
   function tick() {
     if (!cfg.enabled) return;
+    checkQuiz();
     const v = findVideo();
+    if (currentQuizKey) {
+      try { if (v && !v.paused) v.pause(); } catch (e) { /* ignore */ }
+      return;
+    }
     if (!v) {
       if (endedHandled && cfg.autoNext) {
         setStatus('本节已播完，等待进入下一节…', 'ok');
@@ -286,6 +475,8 @@
     if (mute) mute.checked = !!cfg.muted;
     const next = panel.querySelector('[data-hp-next]');
     if (next) next.checked = !!cfg.autoNext;
+    const autoHint = panel.querySelector('[data-hp-autohint]');
+    if (autoHint) autoHint.checked = !!cfg.autoHint;
     const speed = panel.querySelector('[data-hp-speed]');
     if (speed) speed.value = String(cfg.speed);
     if (!cfg.enabled) {
@@ -308,9 +499,17 @@
         '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">倍速 <select data-hp-speed style="background:#0b2a21;color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:2px 4px;"><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>' +
         '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-hp-mute> 静音</label>' +
         '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-hp-next> 自动下一节</label>' +
+        '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-hp-autohint> 弹题AI</label>' +
       '</div>' +
       '<div data-hp-status style="font-size:11.5px;line-height:1.55;color:rgba(255,255,255,.82);min-height:34px;">点「自动播放」开始：自动点视频页签 → 静音播放 → 下一节</div>' +
-      '<div style="margin-top:6px;font-size:10px;line-height:1.5;color:rgba(255,255,255,.45);">仅模拟点击，不伪造进度、不自动答题。遇到弹题/验证码请手动处理。</div>';
+      '<div data-hp-quiz style="display:none;margin-top:8px;padding:9px 10px;border-radius:9px;background:#fff8e8;color:#3c2f17;font-size:11.5px;line-height:1.55;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;"><strong data-hp-quiz-title style="color:#7b5a21;">检测到弹题（已暂停视频）</strong><button type="button" data-hp-dismiss style="border:0;background:transparent;color:#8a7a5e;cursor:pointer;font-size:11px;padding:0;">忽略</button></div>' +
+        '<div data-hp-quiz-q style="white-space:pre-wrap;max-height:76px;overflow:auto;background:#fff;border:1px solid rgba(185,138,62,.25);border-radius:7px;padding:5px 7px;margin-bottom:6px;"></div>' +
+        '<div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;"><button type="button" data-hp-ask style="border:0;border-radius:7px;background:#b98a3e;color:#fff;font-size:11px;font-weight:700;padding:4px 9px;cursor:pointer;">✨ AI 提示</button><span data-hp-ai-state style="font-size:10.5px;color:#8a7a5e;"></span></div>' +
+        '<div data-hp-ai-answer style="display:none;white-space:pre-wrap;background:#fff;border:1px solid rgba(185,138,62,.25);border-radius:7px;padding:6px 8px;color:#2a2a1f;max-height:150px;overflow:auto;"></div>' +
+      '</div>' +
+      '<details data-hp-manual style="margin-top:7px;font-size:11px;color:rgba(255,255,255,.72);"><summary style="cursor:pointer;">手动粘贴题目问 AI</summary><textarea data-hp-manual-input placeholder="把弹题/测验题粘贴到这里（选项一起）" style="width:100%;height:52px;margin-top:5px;box-sizing:border-box;background:#0b2a21;color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:5px 6px;font:11px/1.5 inherit;resize:vertical;"></textarea><button type="button" data-hp-manual-ask style="margin-top:4px;border:0;border-radius:7px;padding:4px 9px;background:#2f7a55;color:#fff;font-size:11px;cursor:pointer;">发送给 AI</button></details>' +
+      '<div style="margin-top:6px;font-size:10px;line-height:1.5;color:rgba(255,255,255,.45);">仅模拟点击，不伪造进度；弹题 AI 只给参考，不自动选择/提交。验证码/测验请手动处理。</div>';
     document.body.appendChild(panel);
 
     panel.querySelector('[data-hp-toggle]').addEventListener('click', () => setEnabled(!cfg.enabled));
@@ -328,6 +527,27 @@
     panel.querySelector('[data-hp-next]').addEventListener('change', (ev) => {
       cfg.autoNext = !!ev.target.checked;
       saveCfg();
+    });
+    panel.querySelector('[data-hp-autohint]').addEventListener('change', (ev) => {
+      cfg.autoHint = !!ev.target.checked;
+      saveCfg();
+    });
+    panel.querySelector('[data-hp-ask]').addEventListener('click', () => {
+      var qEl = panel.querySelector('[data-hp-quiz-q]');
+      var q = qEl ? (qEl.textContent || '') : '';
+      if (q.trim()) askHint(q, !!manualQuizOpen);
+    });
+    panel.querySelector('[data-hp-dismiss]').addEventListener('click', () => {
+      if (currentQuizKey) dismissedQuizKey = currentQuizKey;
+      currentQuizKey = '';
+      hideQuiz();
+      if (cfg.enabled) setStatus('已忽略本题，继续播放。');
+    });
+    panel.querySelector('[data-hp-manual-ask]').addEventListener('click', () => {
+      var ta = panel.querySelector('[data-hp-manual-input]');
+      var txt = ta ? String(ta.value || '').trim() : '';
+      if (!txt) { setStatus('先把题目/选项粘贴进来。', 'warn'); return; }
+      showQuiz(txt, true);
     });
     refreshPanel();
     if (cfg.enabled) {

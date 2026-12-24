@@ -836,3 +836,363 @@ async def fetch_course_detail(
     except Exception as e:  # noqa: BLE001
         result["error"] = f"读取课程章节失败：{type(e).__name__} {str(e)[:80]}"
         return result
+
+
+# ---------------------------------------------------------------------------
+# 课程资料 / 作业 / 考试 / 通知（只读）
+# 实测 2026-12-24：见 README 与 D:\_tmp_dsh\cx_extras\REPORT.md
+# ---------------------------------------------------------------------------
+
+WORK_LIST_URL = "https://mooc1.chaoxing.com/mooc2/work/list"
+EXAM_LIST_URL = "https://mooc1.chaoxing.com/exam-ans/mooc2/exam/exam-list"
+EXAM_LOOK_URL = "https://mooc1.chaoxing.com/mooc-ans/exam/test/look"
+COURSE_DATA_URL = "https://mooc2-ans.chaoxing.com/mooc2-ans/coursedata/stu-datalist"
+COURSE_DATA_PREVIEW_URL = "https://mooc2-ans.chaoxing.com/mooc2-ans/coursedata/get-preview-url"
+COURSE_NOTICES_URL = "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/coursenotices"
+NOTICE_LIST_URL = "https://notice.chaoxing.com/pc/notice/getNoticeList"
+NOTICE_DETAIL_URL = "https://notice.chaoxing.com/pc/course/notice/{id}/getNoticeDetail"
+NOTICE_PAGE = "https://notice.chaoxing.com/pc/notice/{id}/detail"
+NOTICE_HEADERS = {
+    **CX_HEADERS,
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "X-Requested-With": "XMLHttpRequest",
+    "Origin": "https://notice.chaoxing.com",
+    "Referer": "https://notice.chaoxing.com/pc/notice/myNotice",
+}
+_COURSE_REFERER = "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu"
+_DATA_REFERER = "https://mooc2-ans.chaoxing.com/mooc2-ans/coursedata/stu-datalist"
+
+
+def _course_ids(course: dict) -> tuple[str, str, str]:
+    return (
+        str(course.get("courseId") or ""),
+        str(course.get("clazzId") or ""),
+        str(course.get("cpi") or ""),
+    )
+
+
+async def fetch_course_data(client: httpx.AsyncClient, course: dict, folder_id: str | None = None) -> dict[str, Any]:
+    """课程资料列表；folder_id 非空时列该文件夹内容。"""
+    cid, clz, cpi = _course_ids(course)
+    params = {"courseid": cid, "clazzid": clz, "cpi": cpi, "ut": "s"}
+    if folder_id:
+        params.update({"dataId": str(folder_id), "type": "1"})
+    try:
+        r = await client.get(COURSE_DATA_URL, params=params, headers={**CX_HEADERS, "Referer": _DATA_REFERER})
+    except httpx.HTTPError as e:
+        return {"ok": False, "items": [], "error": f"访问资料列表失败：{type(e).__name__}"}
+    if _looks_logged_out(r):
+        return {"ok": False, "items": [], "error": "登录状态已失效，请重新扫码", "needLogin": True}
+    page = r.text
+    if "无权限" in page[:3000] and "dataBody_td" not in page:
+        return {"ok": False, "items": [], "error": "学习通拒绝访问资料列表"}
+    try:
+        doc = LH.fromstring(page)
+    except Exception:
+        return {"ok": False, "items": [], "error": "资料列表解析失败"}
+    items: list[dict[str, Any]] = []
+    for ul in doc.xpath("//ul[contains(@class,'dataBody_td')]"):
+        typ = (ul.get("type") or "").lower()
+        data_id = ul.get("id") or ""
+        is_dir = typ == "afolder"
+        dl = (ul.xpath(".//li[contains(@class,'operate_down')]//a/@href") or [""])[0]
+        ext_url = (ul.get("url") or "") if typ == "url" else ""
+        obj_id = ul.get("objectid") or ""
+        if is_dir:
+            kind, open_url = "folder", ""
+        elif typ == "zt":
+            kind = "book"
+            open_url = f"https://mooc1.chaoxing.com/course/{obj_id}.html" if obj_id else ""
+        elif typ == "url":
+            kind, open_url = "link", ext_url
+        elif typ in ("mp4", "video", "svideo"):
+            kind, open_url = "video", ""
+        else:
+            kind, open_url = "file", ""
+        items.append({
+            "id": data_id,
+            "title": ul.get("dataname") or "",
+            "type": typ,
+            "kind": kind,
+            "isFolder": is_dir,
+            "size": norm(ul.xpath("string(.//li[contains(@class,'dataBody_size_stu')])")),
+            "creator": norm(ul.xpath("string(.//li[contains(@class,'dataBody_creater_stu')])")),
+            "time": norm(ul.xpath("string(.//li[contains(@class,'dataBody_time_stu')])")),
+            "downloadUrl": dl,
+            "openUrl": open_url,
+            "externalUrl": ext_url,
+        })
+    return {"ok": True, "courseId": cid, "folderId": folder_id or "", "total": len(items), "items": items}
+
+
+async def fetch_course_data_preview(client: httpx.AsyncClient, course: dict, data_id: str) -> dict[str, Any]:
+    cid, clz, cpi = _course_ids(course)
+    try:
+        r = await client.get(
+            COURSE_DATA_PREVIEW_URL,
+            params={"dataId": data_id, "courseid": cid, "clazzid": clz, "cpi": cpi, "ut": "s"},
+            headers={**CX_HEADERS, "Referer": _DATA_REFERER, "X-Requested-With": "XMLHttpRequest"},
+        )
+        j = r.json()
+    except Exception:
+        return {"ok": False, "url": "", "error": "预览地址解析失败"}
+    return {"ok": bool(j.get("status")), "url": j.get("url") or ""}
+
+
+async def fetch_works(client: httpx.AsyncClient, course: dict, status: int = 0) -> dict[str, Any]:
+    """作业列表（自动翻页合并）。course 需带 workEnc（/api/course 返回）。"""
+    cid, clz, cpi = _course_ids(course)
+    work_enc = str(course.get("workEnc") or "")
+    if not work_enc:
+        return {"ok": False, "items": [], "error": "缺少 workEnc：课程页未成功进入（可能停在承诺书）"}
+    base_params = {"courseId": cid, "classId": clz, "cpi": cpi, "enc": work_enc}
+    if status:
+        base_params["status"] = str(status)
+    all_items: list[dict[str, Any]] = []
+    total = done = 0
+    total_pages = 1
+    for page in range(1, 7):
+        params = dict(base_params)
+        if page > 1:
+            params["pageNum"] = str(page)
+        try:
+            r = await client.get(WORK_LIST_URL, params=params, headers={**CX_HEADERS, "Referer": _COURSE_REFERER})
+        except httpx.HTTPError as e:
+            return {"ok": False, "items": all_items, "error": f"访问作业列表失败：{type(e).__name__}"}
+        if _looks_logged_out(r):
+            return {"ok": False, "items": [], "error": "登录状态已失效，请重新扫码", "needLogin": True}
+        html = r.text
+        if "无权限" in html and "bottomList" not in html:
+            return {"ok": False, "items": [], "error": "作业列表无权限（workEnc 可能已失效，请重新进入课程）"}
+        try:
+            doc = LH.fromstring(html)
+        except Exception:
+            return {"ok": False, "items": all_items, "error": "作业列表解析失败"}
+        page_items = 0
+        for li in doc.xpath("//div[contains(@class,'bottomList')]/ul/li"):
+            url = li.get("data") or ""
+            if not url:
+                continue
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+            countdown = norm(li.xpath("string(.//div[contains(@class,'time')])")).replace("剩余", "").strip()
+            st = norm(li.xpath("string(.//p[contains(@class,'status')])"))
+            code = "todo" if st == "未交" else ("done" if st == "已完成" else st)
+            all_items.append({
+                "workId": q.get("workId", ""),
+                "answerId": q.get("answerId", ""),
+                "title": norm(li.xpath("string(.//p[contains(@class,'overHidden2')])")),
+                "status": st,
+                "statusCode": code,
+                "countdown": countdown,
+                "url": url,
+                "insightUrl": (li.xpath(".//a[contains(@class,'insightBtn')]/@href") or [""])[0],
+            })
+            page_items += 1
+        if page == 1:
+            pm = re.search(r"<span>\s*(\d+)\s*/\s*(\d+)\s*</span>", html)
+            done = int(pm.group(1)) if pm else 0
+            total = int(pm.group(2)) if pm else page_items
+            pages_m = re.search(r"pageNum\s*:\s*(\d+)", html)
+            total_pages = int(pages_m.group(1)) if pages_m else 1
+        if page >= total_pages or page_items == 0:
+            break
+    return {
+        "ok": True,
+        "courseId": cid,
+        "items": all_items,
+        "total": max(total, len(all_items)),
+        "done": done,
+        "pending": max(0, max(total, len(all_items)) - done),
+    }
+
+
+async def fetch_work_detail(client: httpx.AsyncClient, task_url: str) -> dict[str, Any]:
+    """按需（只读）：打开一条作业详情/作答页，取作答时间、满分、成绩。"""
+    try:
+        r = await client.get(task_url, headers={**CX_HEADERS, "Referer": WORK_LIST_URL})
+    except httpx.HTTPError as e:
+        return {"ok": False, "error": f"打不开作业页：{type(e).__name__}"}
+    html = r.text
+    if _looks_logged_out(r):
+        return {"ok": False, "error": "登录状态已失效", "needLogin": True}
+    m = re.search(r"作答时间\s*[:：]?\s*<em>([^<]+)</em>\s*至\s*<em>([^<]+)</em>", html)
+    full = re.search(r"满分\s*[:：]?\s*(\d+)", html)
+    score = re.search(r'class="(?:resultNum|totalScore[^"]*)"[^>]*>.*?<i[^>]*>\s*([\d.]+)\s*</i>\s*分', html, re.S)
+    return {
+        "ok": True,
+        "isSubmitted": "未提交" not in html and ("已完成" in html or "resultNum" in html or "totalScore" in html),
+        "startText": m.group(1) if m else "",
+        "endText": m.group(2) if m else "",
+        "fullScore": int(full.group(1)) if full else None,
+        "score": float(score.group(1)) if score else None,
+        "finalUrl": str(r.url),
+    }
+
+
+async def fetch_exams(client: httpx.AsyncClient, course: dict, status: int = 0) -> dict[str, Any]:
+    cid, clz, cpi = _course_ids(course)
+    params = {"courseid": cid, "clazzid": clz, "cpi": cpi}
+    if status:
+        params["status"] = str(status)
+    try:
+        r = await client.get(EXAM_LIST_URL, params=params, headers={**CX_HEADERS, "Referer": _COURSE_REFERER})
+    except httpx.HTTPError as e:
+        return {"ok": False, "items": [], "error": f"访问考试列表失败：{type(e).__name__}"}
+    if _looks_logged_out(r):
+        return {"ok": False, "items": [], "error": "登录状态已失效，请重新扫码", "needLogin": True}
+    html = r.text
+    try:
+        doc = LH.fromstring(html)
+    except Exception:
+        return {"ok": False, "items": [], "error": "考试列表解析失败"}
+    rel: dict[str, Any] = {}
+    mm = re.search(r"TestRelationInfo\s*=\s*(\{.*?\});", html, re.S)
+    if mm:
+        try:
+            rel = json.loads(mm.group(1))
+        except Exception:
+            rel = {}
+    list_url = EXAM_LIST_URL + "?" + urllib.parse.urlencode({"courseid": cid, "clazzid": clz, "cpi": cpi})
+    items: list[dict[str, Any]] = []
+    for li in doc.xpath("//div[contains(@class,'bottomList')]/ul/li"):
+        onclick = " ".join(li.xpath(".//*[@onclick]/@onclick"))
+        title = norm(li.xpath("string(.//p[contains(@class,'overHidden2')])"))
+        st = norm(li.xpath("string(.//p[contains(@class,'status')])"))
+        tip = (li.xpath(".//div[contains(@class,'span_tip')]/@title") or [""])[0]
+        countdown = ""
+        cm = re.search(r"剩余([\d小时分钟]+)", " ".join(li.text_content().split()))
+        if cm:
+            countdown = cm.group(1)
+        item: dict[str, Any] = {
+            "examId": "", "title": title, "status": st,
+            "statusCode": {"未开始": "not_started", "待做": "available", "已完成": "done"}.get(st, st),
+            "tip": tip, "countdown": countdown, "endTime": "", "durationMin": None,
+            "url": list_url, "answerUrl": "",
+        }
+        m = re.search(
+            r"goTest\('([^']+)',\s*(\d+),\s*(\d+),\s*'([^']+)',\s*(\d+),\s*(true|false),\s*'([^']*)',\s*'([^']*)'\)",
+            onclick,
+        )
+        if m:
+            item["examId"] = m.group(2)
+            item["endTime"] = m.group(4)
+            item["durationMin"] = (rel.get(item["examId"]) or {}).get("limitTime")
+        else:
+            vm = re.search(r"viewExamAnswer\('(\d+)','(\d+)'\)", onclick)
+            if vm:
+                item["examId"] = vm.group(1)
+                item["answerUrl"] = (
+                    f"{EXAM_LOOK_URL}?courseId={cid}&classId={clz}&examId={vm.group(1)}&examAnswerId={vm.group(2)}&cpi={cpi}"
+                )
+                item["durationMin"] = (rel.get(item["examId"]) or {}).get("limitTime")
+        if item["examId"]:
+            items.append(item)
+    return {"ok": True, "courseId": cid, "items": items}
+
+
+async def fetch_notices(client: httpx.AsyncClient, max_pages: int = 2) -> dict[str, Any]:
+    """学习通「通知中心」列表（全账号，倒序；用 cursor lastValue 翻页）。"""
+    all_items: list[dict[str, Any]] = []
+    last_value = ""
+    seen: set[str] = set()
+    last_id = ""
+    has_more = False
+    for _ in range(max(1, max_pages)):
+        data = {"type": "0", "notice_type": "0", "lastValue": last_value, "sort": "0"}
+        try:
+            r = await client.post(NOTICE_LIST_URL, data=data, headers=NOTICE_HEADERS)
+            j = r.json()
+        except Exception:
+            if not all_items:
+                return {"ok": False, "items": [], "error": "通知列表解析失败（可能登录已失效）"}
+            break
+        if not j.get("status"):
+            if not all_items:
+                return {"ok": False, "items": [], "error": str(j.get("msg") or "通知列表请求失败")}
+            break
+        nd = j.get("notices") or {}
+        arr = nd.get("list") or []
+        for x in arr:
+            idc = str(x.get("idCode") or "")
+            if not idc or idc in seen:
+                continue
+            seen.add(idc)
+            content = str(x.get("content") or "")
+            course_name = ""
+            m = re.search(r"课程名称\s*[:：]\s*([^\r\n]+)", content)
+            if m:
+                course_name = m.group(1).strip()
+            atts: list[dict[str, Any]] = []
+            try:
+                for a in json.loads(x.get("attachment") or "[]"):
+                    w = (a or {}).get("att_web") or {}
+                    atts.append({
+                        "type": a.get("attachmentType"),
+                        "kind": w.get("examOrWork") or "",
+                        "courseId": str(w.get("courseId") or ""),
+                        "classId": str(w.get("clazzId") or ""),
+                        "examOrWorkId": str(w.get("examOrWorkId") or ""),
+                    })
+            except Exception:
+                pass
+            all_items.append({
+                "idCode": idc,
+                "title": x.get("title") or "",
+                "sender": x.get("createrName") or "",
+                "sendTime": x.get("sendTime") or "",
+                "isRead": str(x.get("isread")) in ("1", "True", "true"),
+                "sourceType": x.get("sourceType"),
+                "summary": " ".join(content.split())[:220],
+                "courseName": course_name,
+                "url": NOTICE_PAGE.format(id=idc),
+                "attachments": atts,
+            })
+        last_id = str(nd.get("lastGetId") or "")
+        has_more = bool(last_id) and str(nd.get("lastPage")) != "1"
+        if not arr or not last_id or not has_more:
+            break
+        last_value = last_id
+    return {"ok": True, "items": all_items, "lastGetId": last_id, "hasMore": has_more}
+
+
+async def fetch_notice_detail(client: httpx.AsyncClient, id_code: str) -> dict[str, Any]:
+    try:
+        r = await client.get(NOTICE_DETAIL_URL.format(id=id_code), headers=NOTICE_HEADERS)
+        m = (r.json() or {}).get("msg") or {}
+    except Exception:
+        m = {}
+    return {
+        "ok": bool(m),
+        "idCode": m.get("idCode") or id_code,
+        "title": m.get("title") or "",
+        "sender": m.get("createrName") or "",
+        "sendTime": m.get("sendTime") or "",
+        "content": m.get("content") or "",
+        "html": m.get("rtf_content") or "",
+        "url": NOTICE_PAGE.format(id=id_code),
+    }
+
+
+async def fetch_course_notice(client: httpx.AsyncClient, course: dict) -> dict[str, Any]:
+    """课程须知（开课时间 / 考试时间 / 考核标准）。"""
+    cid, clz, cpi = _course_ids(course)
+    try:
+        r = await client.get(
+            COURSE_NOTICES_URL,
+            params={"courseId": cid, "clazzId": clz, "cpi": cpi},
+            headers={**CX_HEADERS, "Referer": _COURSE_REFERER},
+        )
+    except httpx.HTTPError as e:
+        return {"ok": False, "text": "", "items": [], "error": f"访问课程须知失败：{type(e).__name__}"}
+    try:
+        doc = LH.fromstring(r.text)
+    except Exception:
+        return {"ok": False, "text": "", "items": [], "error": "课程须知解析失败"}
+    text = norm(doc.xpath("string(//div[contains(@class,'course-content-dialog')])"))
+    items: list[dict[str, str]] = []
+    for li in doc.xpath("//div[contains(@class,'course-content-dialog')]//li"):
+        label = norm(li.xpath("string(.//div[contains(@class,'label')])"))
+        val = norm(li.xpath("string(.//div[contains(@class,'right-box')])"))
+        if label or val:
+            items.append({"label": label, "text": val})
+    return {"ok": bool(text), "text": text, "items": items}
