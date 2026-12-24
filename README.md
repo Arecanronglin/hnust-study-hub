@@ -51,9 +51,22 @@
 
 **GitHub 仓库：** <https://github.com/Arecanronglin/hnust-study-hub>（MIT 协议 · 欢迎 Star / Issue / PR）
 
-**直接下载打包版：** [hnust-study-hub-v1.1.0.zip](https://github.com/Arecanronglin/hnust-study-hub/releases/download/v1.1.0/hnust-study-hub-v1.1.0.zip)（Release v1.1.0，约 8 MB；解压后双击 `启动.bat`；AI 笔记需另装 faster-whisper，见 requirements）
+**直接下载打包版：** [hnust-study-hub-v1.2.0.zip](https://github.com/Arecanronglin/hnust-study-hub/releases/download/v1.2.0/hnust-study-hub-v1.2.0.zip)（Release v1.2.0，约 8 MB）
 
-### 从 GitHub 克隆（新电脑）
+> ⚠️ **先解压再运行！** 不要在 zip 预览窗口里直接双击 `启动.bat`（脚本检测到 Temp 路径会提示退出）。
+> 旧版 v1.1.0 把 faster-whisper/av 等大依赖也塞进了首次安装，很多电脑卡在 pip；**请用 v1.2.0**。
+
+### 全新电脑：只要双击 `启动.bat`
+
+v1.2.0 的启动脚本会自动处理环境，不需要你手动敲命令：
+
+1. **找 Python 3.11–3.13**（推荐 3.12）：先查 `py` 启动器与常见安装目录；找不到（或只有 3.14/旧版）会自动用 Windows 自带的 `winget` 安装 Python 3.12（可能弹权限窗口，点“是”）；失败会给下载链接与安装说明。
+2. **建 `.venv`**：已损坏/半成品会自动删除重建。
+3. **装基础依赖**：先试清华镜像 → 阿里云镜像 → 官方 PyPI（单源超时 30s、自动重试；首次国内一般 **1–2 分钟**）。装完会 import 校验，缺了会补装。
+4. **启动并打开浏览器**：<http://127.0.0.1:8792/>。
+5. AI 笔记的本地语音转写是**可选**的，不在基础安装里；要用时再双击 **`安装AI笔记依赖.bat`**（安装日志 `data\setup-ai.log`）。
+
+也可以手动（已装 Python 3.11–3.13 时）：
 
 ```powershell
 git clone https://github.com/Arecanronglin/hnust-study-hub.git
@@ -61,7 +74,17 @@ cd hnust-study-hub
 .\启动.bat
 ```
 
-首次启动会自动创建 `.venv` 并 `pip install -r requirements.txt`（需要 Python 3.11+ 与网络）。启动后打开 <http://127.0.0.1:8792/>。
+### 卡在“Python 环境”一步？对照排查
+
+| 现象 | 处理 |
+| --- | --- |
+| 提示没装 Python / 找不到 Python | 脚本会尝试 `winget install -e --id Python.Python.3.12`。若自动装失败：打开 <https://www.python.org/downloads/windows/> 下载 Python 3.12，安装时务必勾选 **Add python.exe to PATH**，装完重新双击 `启动.bat`（不用重启电脑）。 |
+| 卡在 venv / 提示创建虚拟环境失败 | 确认 `py -0p` 能看到 3.11–3.13；脚本会自动删掉损坏 `.venv` 重建。若报 pip 缺失，重装官方 Python 3.12（勾选 pip）。 |
+| 卡在 pip install / 下载很慢（最常见） | 脚本依次尝试清华 → 阿里云 → 官方源；国内网络一般 1–2 分钟。若全失败：关掉代理/VPN、换网络后重试；日志在 `data\setup.log`。 |
+| pip 报错要装 Visual C++ / 编译 `av` / 编译 `ctranslate2` | 旧版 v1.1.0 的问题。v1.2.0 基础安装**已移除** `faster-whisper / av / zhconv`，所有基础包都有现成 wheel，不需要编译器。请换 v1.2.0。 |
+| 依赖装完但启动报 `ImportError` / 模块缺失 | 再双击一次 `启动.bat`：脚本会检测 import 并补装；仍不行把 `data\setup.log` 与黑窗口最后 20 行开 issue / 发邮件。 |
+| 双击 zip 里直接运行 / 闪退 | 先把 zip **全部解压**到普通文件夹，再双击解压后的 `启动.bat`。 |
+| 想用 AI 笔记上传转写 | 双击 `安装AI笔记依赖.bat`（约 100–200MB）；首次转写自动下载语音模型（base 约 141MB，small 约 461MB）。不装也能：直接粘贴文稿 → AI 整理笔记/导图。 |
 
 ### 本机已部署时
 
@@ -69,7 +92,7 @@ cd hnust-study-hub
 2. 浏览器自动打开 `http://127.0.0.1:8792/`。
 3. 关闭服务：双击 **`停止服务.bat`**，或者关闭 `启动.bat` 的黑窗口。
 
-> 仓库里**不包含**任何登录态 / API Key / 缓存：`data/` 整个目录在 `.gitignore` 里，学习通与知到需要各自扫码登录，模型 API 由使用者自己填。仓库只带界面预览截图（已做隐私打码）与源码。
+> 仓库里**不包含**任何登录态 / API Key / 缓存：`data/` 整个目录在 `.gitignore` 里，学习通 / 知到 / 雨课堂需要各自扫码登录，模型 API 由使用者自己填。仓库只带界面预览截图（已做隐私打码）与源码。
 
 ---
 
@@ -163,11 +186,14 @@ HNUST 资讯缓存在 `data/hnust_cache.json`，30 分钟自动刷新；抓取�
 │  ├─ debug/                 章节解析失败时的页面快照（排查用）
 │  └─ server.out.log / server.err.log
 ├─ D:\HNUSTStudyHub\models    本机 faster-whisper 模型（small/base，约 461MB；不在仓库内）
-├─ .venv/                    Python 运行环境（fastapi / uvicorn / httpx / lxml / pycryptodome / faster-whisper / av / qrcode）
+├─ .venv/                    Python 运行环境（基础：fastapi / uvicorn / httpx / lxml / pycryptodome / qrcode / playwright；AI 笔记可选）
 ├─ 启动.bat                  双击启动（ASCII 安全，内部调用 start.ps1）
-├─ start.ps1                 启动逻辑：检测服务 / 首次建环境 / 打开浏览器 / 起服务
+├─ start.ps1                 启动逻辑：找/装 Python → 建 venv → 镜像装依赖 → import 校验 → 起服务
+├─ 安装AI笔记依赖.bat        可选：装 faster-whisper / av / zhconv（AI 笔记本地转写用）
+├─ install_ai_notes.ps1      上面的 PowerShell 安装逻辑（同样支持镜像回退）
 ├─ 停止服务.bat              双击停止（结束 8792 监听进程）
-├─ requirements.txt
+├─ requirements.txt          基础依赖（轻量，无编译器需求）
+├─ requirements-ai-notes.txt 可选 AI 笔记依赖（faster-whisper / av<19 / zhconv）
 └─ README.md
 ```
 
@@ -191,6 +217,9 @@ HNUST 资讯缓存在 `data/hnust_cache.json`，30 分钟自动刷新；抓取�
 ---
 
 ## 七、常见问题
+
+**Q：双击 启动.bat 卡在 Python 环境 / pip 装不上？（v1.2.0 已重点修）**
+A：先确认是**解压后**再双击（zip 预览里直接点会在 Temp 里运行，脚本会提示退出）。v1.2.0 会自动：找/用 winget 装 Python 3.12 → 建 `.venv`（损坏会重建）→ 用清华镜像（失败换阿里云/官方源）装**基础依赖** → import 校验。基础安装已去掉 `faster-whisper / av / zhconv`，不再需要 C++ 编译器，国内正常 1–2 分钟。仍失败就看窗口最后几行 + `data\setup.log`；手动重试：`.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple`。AI 笔记本地转写是单独的 `安装AI笔记依赖.bat`。
 
 **Q：打开 `127.0.0.1:8792` 提示无法访问？**
 A：服务没在运行。双击 `启动.bat`；窗口里会显示启动日志，不要关。或者检查 8792 端口是否被占用。
@@ -294,7 +323,9 @@ A：学习通 / 知到登录态和浏览记录属于个人隐私。这一版先�
 3. 转写文稿会出现在文本框里（可修改、可手动粘贴文稿）→ 点「用这份文稿生成笔记 & 思维导图」→ `POST /api/notes/generate` → 你配置的模型输出结构化 Markdown + Mermaid 思维导图；
 4. 右侧可切「📝 笔记」「🌳 思维导图」（本地树形渲染，不依赖外网 Mermaid）、「Mermaid 源码」；可复制 Markdown / 下载 `.md` / 复制 Mermaid。
 
-实测数据：37s TTS 讲课音频，本地 small 转写 **约 8s / 177 字**；DeepSeek 生成 **约 4s / 1318 字笔记、8 个分支 28 节点**；`mindmap_info.spec_ok=true`。模型放在 `D:\HNUSTStudyHub\models\small`（约 461MB；本机也保留了 base）。可用环境变量 `HNUST_NOTES_MODELS` 改模型根目录；没装 faster-whisper 时可在 `data/asr_config.json` 配 OpenAI 兼容 `/audio/transcriptions`（`NOTES_ASR_*`），或直接粘贴文稿只做整理。
+**依赖（可选，不装也能启动）**：本地转写需要 `faster-whisper / av<19 / zhconv`，**不在基础安装里**（避免首次启动卡在 pip）。需要时双击 **`安装AI笔记依赖.bat`**，或手动 `.venv\Scripts\python.exe -m pip install -r requirements-ai-notes.txt`。第一次转写会自动下载语音模型（base ≈141MB，small ≈461MB）；模型目录可用环境变量 `HNUST_NOTES_MODELS` 指定（本机为 `D:\HNUSTStudyHub\models`）。没装 faster-whisper 时也可在 `data/asr_config.json` 配 OpenAI 兼容 `/audio/transcriptions`，或直接粘贴文稿只做整理。
+
+实测数据：37s TTS 讲课音频，本地 small 转写 **约 8s / 177 字**；DeepSeek 生成 **约 4s / 1318 字笔记、8 个分支 28 节点**；`mindmap_info.spec_ok=true`。
 
 **限制**：仅实测 WAV；webm/mp3/mp4 走 PyAV 解码（若失败请转 WAV）；真实课堂噪声/口音准确率未验证；转写同音错字由 LLM 结合上下文纠正（可能误改，建议保留原文对照）；长文 >12000 字自动分段（最多 6 段约 72000 字，更长会均匀抽样并在结果标记 `truncated`）；`av` 必须 `<19`（见 requirements）。
 

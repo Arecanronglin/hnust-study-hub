@@ -2413,7 +2413,7 @@ function notesStatusChipsHtml() {
   const model = st.recommendedModel || 'base';
   const ai = st.aiConfigured;
   return `<div class="notes-chips">
-    <span class="pill ${asr ? 'pill-green' : 'pill-gold'}">${asr ? `本地转写就绪 · faster-whisper ${esc(model)}` : '本地转写未安装 · 可走 HTTP ASR'}</span>
+    <span class="pill ${asr ? 'pill-green' : 'pill-gold'}">${asr ? `本地转写就绪 · faster-whisper ${esc(model)}` : '本地转写未安装（可选）'}</span>
     <span class="pill ${ai ? 'pill-green' : 'pill-gold'}">${ai ? `模型 ${esc(st.aiModel || '')}` : '模型 API 未配置'}</span>
     <a class="notes-chip-link" href="#/study">换模型 API →</a>
   </div>`;
@@ -2474,6 +2474,7 @@ function notesHtml() {
     </div>
   </section>
   <section class="section wrap notes-wrap">
+    ${st.faster_whisper_installed === false ? `<div class="study-warn">${icon('flag')}<div><strong>本地语音转写未安装（可选）：</strong>默认安装为了快，只装基础依赖、不含 faster-whisper。想上传录音 / 录屏转写：双击项目文件夹里的 <strong>「安装AI笔记依赖.bat」</strong>（约 1–3 分钟，下载约 100–200MB）；不装也可以直接在下面粘贴文稿，让 AI 整理笔记和思维导图。</div></div>` : ''}
     <div class="notes-workspace">
       <div class="panel notes-card notes-left">
         <div class="notes-step">STEP 1 · 上传录播 / 录屏</div>
@@ -2482,7 +2483,7 @@ function notesHtml() {
           <button class="btn btn-dark btn-sm" type="button" data-action="notes-pick">${icon('doc', 'ic-sm')} 选择音频 / 视频文件</button>
           <span class="notes-filelabel" id="notesFileLabel">${esc(fileLabel)}</span>
         </div>
-        <p class="notes-hint">${icon('lock', 'ic-sm')} 转写在本地完成（faster-whisper ${esc(st.recommendedModel || 'small')}，首次加载模型约几秒）；生成的笔记会发给你在「刷课助手」配置的模型。</p>
+        <p class="notes-hint">${icon('lock', 'ic-sm')} ${st.faster_whisper_installed === false ? '本地语音转写未安装：可先双击「安装AI笔记依赖.bat」，或直接粘贴文稿到下面。' : `转写在本地完成（faster-whisper ${esc(st.recommendedModel || 'small')}，首次加载模型约几秒）；生成的笔记会发给你在「刷课助手」配置的模型。`}</p>
         <div class="field-grid notes-fields">
           <label class="field"><span>课程（可选）</span><select id="notesCourse">${courseOpts}</select></label>
           <label class="field"><span>标题（可选）</span><input id="notesTitle" type="text" value="${esc(n.title || '')}" placeholder="例如：高等数学 · 函数的极限" autocomplete="off"></label>

@@ -1,0 +1,7 @@
+# 可选：AI 笔记「本地语音转写」依赖（较大，约 100–200MB；不装也能启动和粘贴文稿）
+# 安装方式：双击 安装AI笔记依赖.bat，或手动：
+#   .venv\Scripts\python.exe -m pip install -r requirements-ai-notes.txt
+-r requirements.txt
+faster-whisper>=1.2.1
+av>=14,<19
+zhconv>=1.4
