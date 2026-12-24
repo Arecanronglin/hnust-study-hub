@@ -1,0 +1,24 @@
+# 运行时数据：登录 Cookie、API Key、缓存、日志、页面快照 —— 绝不要提交
+data/
+*.har
+*.log
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 本地环境 / 编辑器 / 系统文件
+.env
+.env.*
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 打包产物
+*.zip
+dist/
+build/
