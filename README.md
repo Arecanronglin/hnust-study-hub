@@ -3,6 +3,8 @@
 > 湖南科技大学学生的本地一站式学习门户：**湖科大官网 / 本科生院资讯 + 学习通 + 知到（智慧树）在学课程 + 2026–2027 校历 / 考试倒计时 / GIS 真题练习 / 图书馆·知网入口**，一个页面全看完。
 >
 > ⭐ 如果这个项目对你有帮助，欢迎到 [GitHub 仓库](https://github.com/Arecanronglin/hnust-study-hub) 点个 **Star**，这是对我最大的鼓励！
+>
+> 📝 版本更新记录：[CHANGELOG.md](CHANGELOG.md)（当前最新 v1.3.0 · 2026-12-25）
 
 本项目是 **北京大学 All in One 改**：在开源项目 [PKU-All-in-One](https://github.com/Suiseiseki-2016/PKU-All-in-One)（北京大学教学网学习工作台，MIT 协议）的基础上，沿用其纯本地、自备 API Key 的思路，把北大 IAAA 登录与 Blackboard 取数换成了 **湖南科大公开页面抓取 + 学习通 / 知到学生端扫码登录与课程接口**，界面与交互按湖科大重做；并新增了湖科大校内系统入口、首页快捷跳转、刷课助手与「联系我」页。
 
@@ -52,7 +54,8 @@
 
 ## 二、怎么打开
 
-**GitHub 仓库：** <https://github.com/Arecanronglin/hnust-study-hub>（MIT 协议 · 欢迎 Star / Issue / PR）
+**GitHub 仓库：** <https://github.com/Arecanronglin/hnust-study-hub>（MIT 协议 · 欢迎 Star / Issue / PR）  
+**更新日志：** [CHANGELOG.md](CHANGELOG.md)（v1.3.0 / v1.2.0 / v1.1.0 / v1.0.0 的增删改与升级说明）
 
 **直接下载打包版：** [hnust-study-hub-v1.3.0.zip](https://github.com/Arecanronglin/hnust-study-hub/releases/download/v1.3.0/hnust-study-hub-v1.3.0.zip)（Release v1.3.0，约 10 MB；含全部预览截图）
 
@@ -169,6 +172,7 @@ HNUST 资讯缓存在 `data/hnust_cache.json`，30 分钟自动刷新；抓取�
 
 ```
 湖科大学习台/
+├─ CHANGELOG.md              版本更新日志（v1.0.0 → v1.3.0：新增 / 修复 / 验证 / 升级说明）
 ├─ server.py                 FastAPI 后端：状态、扫码登录、课程/资讯接口、静态页面
 ├─ chaoxing.py               学习通接口：扫码登录、课程列表、进度、章节目录解析
 ├─ zhihuishu.py              知到（智慧树）接口：扫码登录、共享课/AI 课列表、视频目录与完成态
