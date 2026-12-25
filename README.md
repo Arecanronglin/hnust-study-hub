@@ -54,7 +54,7 @@
 
 **GitHub 仓库：** <https://github.com/Arecanronglin/hnust-study-hub>（MIT 协议 · 欢迎 Star / Issue / PR）
 
-**直接下载打包版：** [hnust-study-hub-v1.3.0.zip](https://github.com/Arecanronglin/hnust-study-hub/releases/download/v1.3.0/hnust-study-hub-v1.3.0.zip)（Release v1.3.0，约 8 MB）
+**直接下载打包版：** [hnust-study-hub-v1.3.0.zip](https://github.com/Arecanronglin/hnust-study-hub/releases/download/v1.3.0/hnust-study-hub-v1.3.0.zip)（Release v1.3.0，约 10 MB；含全部预览截图）
 
 > ⚠️ **先解压再运行！** 不要在 zip 预览窗口里直接双击 `启动.bat`（脚本检测到 Temp 路径会提示退出）。
 > 旧版 v1.1.0 把 faster-whisper/av 等大依赖也塞进了首次安装，很多电脑卡在 pip；**请用 v1.3.0**（环境安装与 v1.2.0 相同；v1.3.0 新增校历·考试倒计时·真题页·图书馆/知网入口）。
