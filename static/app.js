@@ -210,7 +210,7 @@ function parseHash() {
   if (parts[0] === 'study') return { name: 'study' };
   if (parts[0] === 'notes') return { name: 'notes' };
   if (parts[0] === 'ykt') return { name: 'ykt' };
-  if (parts[0] === 'exam') return { name: 'exam' };
+  if (parts[0] === 'exam' || parts[0] === 'resources') return { name: 'exam' };
   if (parts[0] === 'contact') return { name: 'contact' };
   if (parts[0] === 'cx') return { name: 'courses', presetCx: true };
   if (parts[0] === 'course' && parts.length >= 3) {
@@ -741,7 +741,7 @@ function heroHtml() {
       <div class="hero-copy">
         <div class="hero-kicker"><span class="dot"></span> 湖南科技大学 · 学生一站式学习门户</div>
         <h1>一个页面，<br><em>装下湖科大的课堂。</em></h1>
-        <p class="hero-sub">湖南科技大学校园资讯、教务入口，以及你的学习通 / 知到在学课程与章节任务，都在这里。</p>
+        <p class="hero-sub">湖南科技大学校园资讯、教务入口、学习通 / 知到课程，以及图书馆 · 知网 · 北大资料 / 校历 · 真题，都在这里。</p>
         <div class="hero-actions">
           <a class="btn btn-gold" href="#/courses">进入我的课程 ${icon('arrow', 'ic-sm')}</a>
           <a class="btn btn-ghost" href="#/hnust">浏览湖科大官网 ${icon('pin', 'ic-sm')}</a>
@@ -3038,7 +3038,7 @@ function examStripHtml() {
         <div class="exam-status">${icon('calendar', 'ic-sm')} ${esc(st.text)}</div>
       </div>
       <div class="exam-tiles">${tiles}</div>
-      <a class="btn btn-gold btn-sm exam-link" href="#/exam">校历 · 真题 ${icon('arrow', 'ic-sm')}</a>
+      <a class="btn btn-gold btn-sm exam-link" href="#/exam">学习资源 · 北大资料 ${icon('arrow', 'ic-sm')}</a>
     </div>
   </section>`;
 }
@@ -3089,6 +3089,99 @@ function calendarSemesterHtml(sem) {
   </table></div>`;
 }
 
+function pkuBytes(n) {
+  const v = Number(n) || 0;
+  if (v >= 1048576) return `${(v / 1048576).toFixed(v >= 10485760 ? 0 : 1)} MB`;
+  if (v >= 1024) return `${Math.round(v / 1024)} KB`;
+  return `${v} B`;
+}
+
+/* 北大资料：你给的三组 + libpku 精选（本地 resources/pku，文件链接由 /resources 提供） */
+function pkuSectionHtml() {
+  if (typeof PKU_GROUPS === 'undefined' || !PKU_GROUPS.length) return '';
+  const allFiles = PKU_GROUPS.flatMap((g) => g.files || []);
+  const totalBytes = allFiles.reduce((s, f) => s + (Number(f.size) || 0), 0);
+  const localGroups = PKU_GROUPS.filter((g) => g.source === 'local');
+  const libGroups = PKU_GROUPS.filter((g) => g.source !== 'local');
+  const cnt = (gs) => gs.reduce((s, g) => s + (g.files || []).length, 0);
+  const groups = PKU_GROUPS.map((g) => {
+    const files = g.files || [];
+    const gb = files.reduce((s, f) => s + (Number(f.size) || 0), 0);
+    const secs = [];
+    files.forEach((f) => {
+      const sn = f.section || '';
+      let sec = secs.find((x) => x.name === sn);
+      if (!sec) { sec = { name: sn, files: [] }; secs.push(sec); }
+      sec.files.push(f);
+    });
+    const secHtml = secs.map((s) => `${secs.length > 1 && s.name ? `<div class="pku-sec"><span>${esc(s.name)}</span><small>${s.files.length} 份</small></div>` : ''}<div class="pku-files">${s.files.map((f) => `<a class="pku-file" href="${esc(f.url)}" target="_blank" rel="noopener" title="${esc(`${f.name}.${f.ext}`)}">
+        <span class="pf-ext pf-${esc(f.ext)}">${esc(String(f.ext || 'file').toUpperCase())}</span>
+        <span class="pf-name">${esc(f.name)}</span>
+        <span class="pf-size">${esc(pkuBytes(f.size))}</span>
+        <span class="pf-open">${icon('external', 'ic-sm')}</span>
+      </a>`).join('')}</div>`).join('');
+    return `<details class="pku-group"${g.defaultOpen ? ' open' : ''}>
+      <summary>
+        <span class="pku-gicon${g.source === 'local' ? ' local' : ''}">${g.source === 'local' ? '你' : '北'}</span>
+        <span class="pku-gmain"><strong>${esc(g.title)}</strong><small><span class="pku-src">${esc(g.sourceLabel || '')}</span> · ${files.length} 份 · ${esc(pkuBytes(gb))}${g.topic ? ` · ${esc(g.topic)}` : ''}</small></span>
+        <span class="pku-gtoggle"><span class="gt-open">展开</span><span class="gt-close">收起</span>${icon('chevron', 'ic-sm')}</span>
+      </summary>
+      <div class="pku-gbody">
+        <p class="pku-gdesc">${esc(g.desc || '')}</p>
+        ${secHtml}
+      </div>
+    </details>`;
+  }).join('');
+  return `<section class="section wrap exam-pku-sec" id="examPku">
+    ${sectionHead('PKU MATERIALS', '北大资料 · 讲义 / 习题 / 真题', '你给的三组本地资料 + 从你 GitHub 收藏的 lib-pku/libpku 里精选下载的 CS 课程资料。点课程展开 → 点文件直接看 / 下载；本机保存，仅供个人学习。', { href: PKU_META.repo, text: 'lib-pku/libpku', external: true })}
+    <div class="pku-banner">
+      <div class="pku-stats">
+        <div><b>${PKU_GROUPS.length}</b><span>组资料</span></div>
+        <div><b>${allFiles.length}</b><span>个文件</span></div>
+        <div><b>${esc(pkuBytes(totalBytes))}</b><span>本地占用</span></div>
+        <div><b>${localGroups.length}<small> + ${libGroups.length}</small></b><span>你给的 + libpku</span></div>
+      </div>
+      <div class="pku-meta">
+        <p>${icon('flag', 'ic-sm')} <span><b>你给的 3 组</b>（${cnt(localGroups)} 份）+ <b>libpku 精选</b> ${libGroups.length} 组（${cnt(libGroups)} 份）。你 Star 的 lib-pku/libpku 全站约 697 MB / 960 个文件，这里只挑了 CS 相关的 14 门课；高数 / 线代 / 通选等没搬。</span></p>
+        <div class="pku-links">
+          <a href="${esc(PKU_META.repo)}" target="_blank" rel="noopener">lib-pku/libpku ${icon('external', 'ic-sm')}</a>
+          <a href="${esc(PKU_META.site)}" target="_blank" rel="noopener">lib-pku 资料站 ${icon('external', 'ic-sm')}</a>
+          <button class="pku-tool" type="button" data-action="pku-toggle-all">展开全部</button>
+        </div>
+      </div>
+    </div>
+    <div class="pku-note">${icon('lock', 'ic-sm')} 资料存在本机 <code>resources/pku/</code>（不进公开仓库；版权归原作者 / 贡献者，仅供个人学习，请勿二次分发）。PDF / 图片 / 文本直接在线预览，rar / zip / docx 等会下载。换电脑或分享仓库时这些文件不会跟着走。</div>
+    <div class="pku-groups">${groups}</div>
+  </section>`;
+}
+
+/* 图书馆 · 知网 · 数据库（页面最前面；前三个是 primary 大卡，其余为小入口） */
+function librarySectionHtml() {
+  const primary = LIBRARY_LINKS.filter((x) => x.primary);
+  const extra = LIBRARY_LINKS.filter((x) => !x.primary);
+  const primaryHtml = primary.map((x) => `<a class="lib-feature lib-feature-${esc(x.key || 'item')}" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">
+      <span class="lf-ico">${esc(x.ch || x.title.slice(0, 1))}</span>
+      <span class="lf-body">
+        <span class="lf-top"><span class="lf-tag">${esc(x.tag || '')}</span>${icon('external', 'ic-sm')}</span>
+        <strong>${esc(x.title)}</strong>
+        <small>${esc(x.short || '')}</small>
+        <p>${esc(x.desc || '')}</p>
+        <span class="lf-cta">${esc(x.cta || '打开')} ${icon('arrow', 'ic-sm')}</span>
+      </span>
+    </a>`).join('');
+  const extraHtml = extra.map((x) => `<a class="lib-mini" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener" title="${esc(x.desc || '')}">
+      <span class="lm-ico">${esc(x.ch || '·')}</span>
+      <span class="lm-txt"><strong>${esc(x.title)}</strong><small>${esc(x.tag || '')}</small></span>
+      ${icon('external', 'ic-sm')}
+    </a>`).join('');
+  return `<section class="section wrap exam-lib-sec" id="examLibrary">
+    ${sectionHead('LIBRARY & DATABASES', '图书馆 · 知网 · 数据库', '最常用的三个放最前面：图书馆官网、中国知网、数据库导航（学校已购 / 试用数据库总入口）。校内 IP 可直接访问已购数据库；校外用 CARSI（融合门户账号）或 WebVPN。', { href: 'https://lib.hnust.edu.cn/', text: '图书馆官网', external: true })}
+    <div class="lib-primary-grid">${primaryHtml}</div>
+    <div class="lib-more"><span class="lib-more-label">更多入口</span>${extraHtml}</div>
+    <div class="lib-note">${icon('lock', 'ic-sm')} 说明：CARSI 校外访问说明来自图书馆公众号（用融合门户账号登录，20+ 数据库已开通，含知网、万方等）；知网 / 万方全文权限以图书馆当年购买为准；数据库列表与登录方式以图书馆最新通知为准。</div>
+  </section>`;
+}
+
 function examPageHtml() {
   const cd = calendarCountdown();
   const st = cd.status;
@@ -3126,32 +3219,34 @@ function examPageHtml() {
       <summary><span class="quiz-no">${pad2(i + 1)}</span><span class="quiz-tag">${esc(p.tag)}</span><span class="quiz-q">${esc(p.q)}</span><span class="quiz-plus">＋</span></summary>
       <div class="quiz-a"><strong>参考答案</strong><p>${esc(p.a)}</p></div>
     </details>`).join('');
-  const libs = LIBRARY_LINKS.map((x) => `<a class="lib-card tone-${x.tone || 'official'}" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">
-      <div class="lib-ico">${esc((x.title || '资').slice(0, 1))}</div>
-      <div class="lib-body">
-        <div class="res-top"><span class="res-tag">${esc(x.tag)}</span>${icon('external', 'ic-sm')}</div>
-        <strong>${esc(x.title)}</strong>
-        <p>${esc(x.desc)}</p>
-        <span class="lib-cta">${esc(x.cta || '打开')} ${icon('arrow', 'ic-sm')}</span>
-      </div>
-    </a>`).join('');
+  const pkuCount = (typeof PKU_GROUPS !== 'undefined') ? PKU_GROUPS.reduce((s, g) => s + (g.files || []).length, 0) : 0;
 
   return `<section class="sub-header exam-sub">
     <div class="wrap">
-      ${crumbsHtml([['首页', '#/'], ['校历 · 真题']])}
+      ${crumbsHtml([['首页', '#/'], ['学习资源']])}
       <div class="sub-head-row">
         <div>
-          <div class="eyebrow">CALENDAR · EXAMS · LIBRARY</div>
-          <h1>校历 · 真题</h1>
-          <p class="sec-sub">2026–2027 学年校历与考试倒计时、GIS 实践考核回忆版与练习题、图书馆 / 知网入口，都在这一页。</p>
+          <div class="eyebrow">LIBRARY · PKU · CALENDAR · EXAMS</div>
+          <h1>学习资源</h1>
+          <p class="sec-sub">图书馆 / 知网 / 数据库放在最前面；接着是北大讲义与习题（你给的三组 + libpku 精选）、2026–2027 校历与考试倒计时、GIS 实践考核真题与原创练习题。</p>
           <div class="notes-chips exam-head-chips">
             <span class="pill pill-green">${icon('calendar', 'ic-sm')} ${esc(st.text)}</span>
-            <span class="pill pill-gold">校历：学校发布图片 · 2026-12-25 抄录</span>
+            <span class="pill pill-gold">图书馆 · 知网 · 数据库 / 北大资料 / 校历 / 真题</span>
+          </div>
+          <div class="exam-quicknav">
+            <a href="#examLibrary"><b>01</b> 图书馆 · 知网 · 数据库</a>
+            <a href="#examPku"><b>02</b> 北大资料${pkuCount ? ` <span>${pkuCount}</span>` : ''}</a>
+            <a href="#examCalendar"><b>03</b> 校历 · 倒计时</a>
+            <a href="#examPapers"><b>04</b> 真题 · 练习</a>
           </div>
         </div>
       </div>
     </div>
   </section>
+
+  ${librarySectionHtml()}
+
+  ${pkuSectionHtml()}
 
   <section class="wrap exam-overview-sec">
     <div class="exam-overview panel">
@@ -3237,12 +3332,6 @@ function examPageHtml() {
       <h4>${icon('flag', 'ic-sm')} 怎么找更多 / 怎么用这些资料</h4>
       <ol>${tips}</ol>
     </div>
-  </section>
-
-  <section class="section wrap exam-lib-sec" id="examLibrary">
-    ${sectionHead('LIBRARY & DATABASES', '图书馆 · 知网 · 数据库', '校内 IP 可直接访问已购数据库；校外用 CARSI（融合门户账号）或 WebVPN。知网 / 万方全文权限以图书馆当年购买为准，从图书馆「数字资源」进最稳。', { href: 'https://lib.hnust.edu.cn/', text: '图书馆官网', external: true })}
-    <div class="lib-grid">${libs}</div>
-    <div class="lib-note">${icon('lock', 'ic-sm')} 说明：CARSI 校外访问说明来自图书馆公众号（用融合门户账号登录，20+ 数据库已开通，含知网、万方等）；具体支持列表、账号与权限以图书馆最新通知为准。</div>
   </section>`;
 }
 
@@ -3450,6 +3539,12 @@ document.addEventListener('click', async (ev) => {
     st.data = null;
     st.error = '';
     await loadExtra(cid, clz, 'materials');
+  } else if (action === 'pku-toggle-all') {
+    ev.preventDefault();
+    const ds = [...document.querySelectorAll('.pku-group')];
+    const anyClosed = ds.some((d) => !d.open);
+    ds.forEach((d) => { d.open = anyClosed; });
+    trg.textContent = anyClosed ? '收起全部' : '展开全部';
   } else if (action === 'exam-sem') {
     ev.preventDefault();
     S.exam.sem = trg.getAttribute('data-sem') || 'fall';

@@ -8,10 +8,59 @@
 
 | 版本 | 日期 | 主题 | 一句话亮点 | Release |
 | --- | --- | --- | --- | --- |
+| [v1.4.0](#v140--2026-12-25) | 2026-12-25 | 学习资源页 · 北大资料 | 图书馆/知网/数据库置顶；新增北大资料 11 组 155 份（你给的 3 组 + libpku 精选）；页面更名「学习资源」 | [v1.4.0](https://github.com/Arecanronglin/hnust-study-hub/releases/tag/v1.4.0) |
 | [v1.3.0](#v130--2026-12-25) | 2026-12-25 | 校历 · 真题 · 图书馆/知网 | 新页面 `#/exam`：2026–2027 校历、考试倒计时、GIS 实践考核回忆版、12 道原创题、图书馆/知网入口 | [v1.3.0](https://github.com/Arecanronglin/hnust-study-hub/releases/tag/v1.3.0) |
 | [v1.2.0](#v120--2026-12-24) | 2026-12-24 | 修复 Python 环境卡住 | 轻量基础依赖、自动找/装 Python、pip 镜像回退、AI 笔记改可选安装 | [v1.2.0](https://github.com/Arecanronglin/hnust-study-hub/releases/tag/v1.2.0) |
 | [v1.1.0](#v110--2026-12-24) | 2026-12-24 | 大更新 | 学习通资料/作业/考试/通知、弹题 AI 提示、AI 笔记、雨课堂、校内统一认证连接 | [v1.1.0](https://github.com/Arecanronglin/hnust-study-hub/releases/tag/v1.1.0) |
 | [v1.0.0](#v100--2026-12-24) | 2026-12-24 | 首个版本 | 湖科大官网/本科生院资讯、学习通+知到课程、刷课助手、AI 学习助手、联系我 | [v1.0.0](https://github.com/Arecanronglin/hnust-study-hub/releases/tag/v1.0.0) |
+
+---
+
+## [v1.4.0] — 2026-12-25
+
+**学习资源页：图书馆 / 知网 / 数据库置顶 + 北大资料 155 份**
+
+### 新增
+
+- **北大资料 · 讲义 / 习题 / 真题**（学习资源页第二段，锚点 `#examPku`）
+  - **你给的三组本地资料**（22 份 / 约 82 MB）：`计算机组织与体系结构` 13 份课件、`周明辉 · 开源讲解` 4 份讲义、`北大信科 · 计算机基础资料` 5 份（计算机基础能力手册 561 页 / C++ / 人工智能 / 计算机理论 / IDE+编程网格）。
+  - **从你 GitHub 收藏的 `lib-pku/libpku` 精选下载**（8 组 / 133 份 / 约 109 MB）：计算机系统导论 18、计算概论 A 24、计算概论 B 11、数据结构与算法 47、算法设计与分析 11、程序设计实习 5、计算机网络与 Web 5、其他 CS 课程 12（人工智能 / 数据库 / 数据仓库 / 信息论 / JAVA / 数算实习）。
+  - 合计 **11 组 / 155 份 / 约 191 MB**；按课程折叠分组，文件有类型徽标（PDF / PPTX / DOCX / RAR / ZIP / PNG / JPG / HEIC / MHTML / TXT / MD）与大小；点文件直接在线预览或下载；顶部有统计条、「展开全部 / 收起全部」、`lib-pku/libpku` 仓库与 `lib-pku.github.io` 资料站入口。
+  - 本机存放在 `resources/pku/`（已加入 `.gitignore`，不进仓库 / Release）；新增只读路由 `/resources/{path}`：PDF / 图片 / 文本 inline 预览，rar / zip / docx / pptx 等以附件下载，并防路径穿越。
+- **图书馆 · 知网 · 数据库置顶**：页面顺序改为 **图书馆 · 知网 · 数据库 → 北大资料 → 考试倒计时 / 校历 → 真题 · 练习**；三张主卡为 **图书馆**、**中国知网**、**数据库**（学校图书馆数据库导航）；CARSI 校外访问 / 万方 / WebVPN 收为「更多入口」。
+- **页内快速导航 01–04**：图书馆 · 知网 · 数据库 / 北大资料 155 / 校历 · 倒计时 / 真题 · 练习，点击平滑跳到对应锚点。
+- **顶部导航更名**：「校历·真题」→「学习资源」；路由仍为 `#/exam`，并兼容 `#/resources` 别名。
+- **首页导流**：倒计时条按钮改为「学习资源 · 北大资料」；首页 hero 副标题补充「图书馆 · 知网 · 北大资料 / 校历 · 真题」。
+
+### 改进
+
+- 新增 `static/pkudata.js`（约 59 KB，从本机 `resources/pku/` 自动扫描生成）：分组、简介、文件、大小、URL 都在这里。
+- `static/examdata.js` 的 `LIBRARY_LINKS` 增加 `primary` 标记与 **数据库导航**（图书馆数据库列表页）：`https://wisdom.chaoxing.com/newwisdom/doordatabase/database.html?pageId=358371&wfwfid=1821&websiteId=199346`。
+- 新样式：置顶三张资源主卡（图书馆绿 / 知网红 / 数据库蓝）、北大资料统计条与文件列表、页内快速导航；移动端适配。
+- 新增 `tools/fetch_pku_libpku.py`：换电脑后按 `static/pkudata.js` 重新下载 libpku 的 133 个文件（你给的 3 组本地资料需自己带文件夹）。
+- 预览：重拍 `02-home-logged-in.png`、`07-mobile-home.png`、`21-exam-full.png`、`22-exam-mobile.png`；新增 `24-resources-top.png`、`25-pku-ics.png`（均已匿名）。
+
+### 修复
+
+- 手机端 `.cal-note` / `.lib-note` / `.pku-note` / `.ep-remark` 等「图标 + 长文本」flex 行在窄屏被压成一字一列 → ≤780px 改为普通块布局（图标内联），长备注恢复整行。
+- `pku-meta` 段落里的 `<b>` 拆散文字导致排版成多列 → 包一层 `<span>` 让段落占满整行。
+
+### 验证
+
+- Playwright：155 个文件链接全部指向 `/resources/pku/...`；抽测 PDF / PNG / JPG / RAR / ZIP / DOCX / PPTX / HEIC / MHTML / TXT / MD 均 `200`，Content-Type 与 `inline` / `attachment` 正确；4 种路径穿越 / 目录请求全部 `404`；0 JS 报错。
+- 宽度 1440 / 1366 / 1301 / 1300 / 1024 / 640 / 390 无横向溢出；手机端 390 校历可横滑、北大资料列表单列正常。
+- 下载校验：libpku 133 个文件 108.9 MB 全部大小匹配（0 失败）；本地 3 组 22 个文件 81.8 MB；合计 **155 个 / 190.7 MB**；`resources/` 已被 `.gitignore` 忽略。
+
+### 已知限制
+
+- **`resources/pku/` 不在仓库 / Release zip 里**（版权 + 体积约 191 MB）：换电脑后北大资料不会自动出现，需按 README 重新获取；`tools/fetch_pku_libpku.py` 可重下 libpku 部分，你给的 3 组需自己保留源文件夹。
+- `lib-pku/libpku` 是民间整理、无明确开源许可，仅供个人学习，请勿二次分发；如侵权请联系原仓库。
+- 少数旧格式（2 个 HEIC 照片、MHTML、DOC 等）在部分浏览器可能不能在线渲染，会走下载 / 用对应软件打开。
+- 「数据库」入口用的是图书馆的数据库导航页（超星 wisweb 页面），需要校园网 / 登录才能下载全文；以图书馆最新通知为准。
+
+### 升级
+
+下载 v1.4.0 zip 解压覆盖（**保留 `data/`、`.venv/` 与 `resources/`**）→ 重启服务 / 刷新页面。无新增 Python 依赖、无 `data/` 结构变化。
 
 ---
 

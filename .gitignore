@@ -3,6 +3,9 @@ data/
 *.har
 *.log
 
+# 本机资料库（北大讲义 / 习题 / 真题 PDF 等，版权归原作者，仅本地学习，不进公开仓库）
+resources/
+
 # Python
 .venv/
 venv/

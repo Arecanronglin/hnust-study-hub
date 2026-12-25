@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import os
 import secrets
 import subprocess
@@ -23,6 +24,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, Request
@@ -46,6 +48,7 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 STATIC = ROOT / "static"
 COVERS = STATIC / "covers"
+RESOURCES = ROOT / "resources"
 DEBUG_DIR = DATA / "debug"
 SESSION_FILE = DATA / "session.json"
 ZHS_SESSION_FILE = DATA / "zhs_session.json"
@@ -719,6 +722,30 @@ async def cover_file(filename: str):
     if not fp.exists():
         return JSONResponse({"error": "not found"}, status_code=404)
     return FileResponse(fp, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/resources/{relpath:path}")
+async def resource_file(relpath: str):
+    """本机学习资料（resources/pku/…，不进 git）：PDF / 图片 / 文本在线预览，其它附件下载。"""
+    base = RESOURCES.resolve()
+    try:
+        fp = (base / relpath).resolve()
+        fp.relative_to(base)  # 防路径穿越
+    except (ValueError, OSError):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    if not fp.is_file():
+        return JSONResponse({"error": "not found"}, status_code=404)
+    mt = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
+    inline = mt.startswith(("application/pdf", "image/", "text/", "video/", "audio/"))
+    return FileResponse(
+        fp,
+        media_type=mt,
+        headers={
+            "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(fp.name)}",
+            "Cache-Control": "public, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
