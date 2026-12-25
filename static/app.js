@@ -12,6 +12,8 @@ const QUICK_LINKS = [
   { label: '课程评价', sub: '教务系统', tag: '教务', ch: '评', url: 'https://kdjw.hnust.edu.cn/jsxsd/sso.jsp?jumpUrl=/xspj/xspj_find.do' },
   { label: '创新学分', sub: '教务系统', tag: '教务', ch: '创', url: 'https://kdjw.hnust.edu.cn/jsxsd/sso.jsp?jumpUrl=/pyfa/cxxfsb_query' },
   { label: '教学周历', sub: '本科生院', tag: '校历', ch: '历', url: 'https://jwc.hnust.edu.cn/sylm/jxrl/index.htm' },
+  { label: '图书馆', sub: '馆藏 · 数据库 · 借阅', tag: '资源', ch: '图', url: 'https://lib.hnust.edu.cn/' },
+  { label: '中国知网', sub: 'CNKI · 期刊 / 学位论文', tag: '文献', ch: '知', url: 'https://www.cnki.net/' },
   { label: '智慧学工', sub: '学工系统', tag: '学工', ch: '工', url: 'https://xgxt.hnust.edu.cn/' },
   { label: 'WebVPN', sub: '校外访问校内资源', tag: '网络', ch: 'V', url: 'https://webvpn.hnust.edu.cn/login' },
   { label: '融合门户', sub: '统一身份认证', tag: '门户', ch: '门', url: 'https://i.hnust.edu.cn/portal' },
@@ -85,6 +87,7 @@ const S = {
   notes: { status: null, title: '', course: '', file: null, fileName: '', transcript: '', trInfo: null, trStatus: '', generating: false, notes: null, error: '', resultTab: 'notes', busy: '' },
   hnustConn: { status: null, portal: null, timer: null },
   ykt: { loggedIn: false, user: null, courses: [], host: '', lastError: '', qr: { phase: 'idle' }, qrStarting: false, timer: null, auto: null },
+  exam: { sem: null },
 };
 
 /* ------------------------------------------------------------------ */
@@ -207,6 +210,7 @@ function parseHash() {
   if (parts[0] === 'study') return { name: 'study' };
   if (parts[0] === 'notes') return { name: 'notes' };
   if (parts[0] === 'ykt') return { name: 'ykt' };
+  if (parts[0] === 'exam') return { name: 'exam' };
   if (parts[0] === 'contact') return { name: 'contact' };
   if (parts[0] === 'cx') return { name: 'courses', presetCx: true };
   if (parts[0] === 'course' && parts.length >= 3) {
@@ -225,6 +229,7 @@ function navKey(r) {
   if (r.name === 'study') return 'study';
   if (r.name === 'notes') return 'notes';
   if (r.name === 'ykt') return 'ykt';
+  if (r.name === 'exam') return 'exam';
   if (r.name === 'contact') return 'contact';
   if (r.name === 'course' || r.presetCx || (r.name === 'courses' && S.filter === 'cx')) return 'cx';
   if (r.name === 'zhs-course' || r.presetZhs || (r.name === 'courses' && S.filter === 'zhs')) return 'zhs';
@@ -295,6 +300,8 @@ async function renderRoute(opts) {
     await renderNotesPage();
   } else if (r.name === 'ykt') {
     await renderYktPage();
+  } else if (r.name === 'exam') {
+    renderExamPage();
   } else if (r.name === 'contact') {
     await renderContactPage();
   } else if (r.name === 'course') {
@@ -932,6 +939,7 @@ function homeHtml() {
   if (!S.zhs.loggedIn) blocks.push(loginPanelHtml('zhs'));
   return `${heroHtml()}
   ${quickAccessHtml()}
+  ${examStripHtml()}
   <section class="section wrap" id="coursesSec">
     ${sectionHead('学习通 × 知到 · MY COURSES', '我的课程', sub, { href: '#/courses', text: '全部课程' })}
     <div class="course-stack">${blocks.join('')}</div>
@@ -2887,6 +2895,366 @@ async function renderYktPage() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 校历 · 考试倒计时 · 真题 / 练习题 / 图书馆 · 知网                    */
+/* ------------------------------------------------------------------ */
+
+const CAL_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const CAL_WEEK_CN = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十'];
+
+function calDate(iso) {
+  const p = String(iso || '').split('-').map((x) => Number(x));
+  return new Date(p[0] || 1970, (p[1] || 1) - 1, p[2] || 1);
+}
+function calToday() {
+  const n = new Date();
+  return new Date(n.getFullYear(), n.getMonth(), n.getDate());
+}
+function calISO(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+function calAddDays(d, n) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+}
+function calDaysUntil(iso) {
+  return Math.round((calDate(iso) - calToday()) / 86400000);
+}
+function calWeekday(iso) {
+  return CAL_WEEKDAYS[calDate(iso).getDay()];
+}
+function calShort(iso) {
+  const d = calDate(iso);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/* 当前处在哪个学期 / 第几周 / 是否考试周 / 假期 */
+function academicStatus() {
+  const today = calToday();
+  const tIso = calISO(today);
+  const dow = CAL_WEEKDAYS[today.getDay()];
+  const sems = ACADEMIC_CALENDAR.semesters;
+  for (const s of sems) {
+    const pre = calDate(s.preSunday);
+    const w1 = calDate(s.week1Sunday);
+    const end = calAddDays(w1, s.weeks * 7 - 1);
+    if (today >= w1 && today <= end) {
+      const week = Math.floor((today - w1) / 604800000) + 1;
+      const examOngoing = today >= calDate(s.examStart) && today <= calDate(s.examEnd);
+      return {
+        sem: s, phase: examOngoing ? 'exam' : 'in', week, tod: today, todayISO: tIso, dow,
+        examOngoing,
+        label: `第${week}周 · ${dow}`,
+        text: `${s.short} · 第${week}周 ${dow}`,
+      };
+    }
+    if (today >= pre && today < w1) {
+      return {
+        sem: s, phase: 'pre', week: 0, tod: today, todayISO: tIso, dow,
+        label: `预备周 · ${dow}`,
+        text: `${s.short} · 预备周（${calShort(s.startDate)} 开始上课）`,
+      };
+    }
+  }
+  const fall = sems[0];
+  const spring = sems[1];
+  const fallEnd = calAddDays(calDate(fall.week1Sunday), fall.weeks * 7 - 1);
+  const fallStart = calDate(fall.startDate);
+  const springPre = calDate(spring.preSunday);
+  const springEnd = calAddDays(calDate(spring.week1Sunday), spring.weeks * 7 - 1);
+  if (today < fallStart) {
+    return {
+      sem: null, phase: 'before', tod: today, todayISO: tIso, dow,
+      label: '开学前', text: `距离开学还有 ${calDaysUntil(fall.startDate)} 天（${calShort(fall.startDate)} 开始上课）`,
+    };
+  }
+  if (today > fallEnd && today < springPre) {
+    return {
+      sem: fall, phase: 'vacation', tod: today, todayISO: tIso, dow,
+      label: fall.vacationName,
+      text: `${fall.vacationName}中 · 距第二学期开学还有 ${calDaysUntil(spring.startDate)} 天`,
+    };
+  }
+  if (today > springEnd) {
+    return {
+      sem: spring, phase: 'vacation', tod: today, todayISO: tIso, dow,
+      label: spring.vacationName, text: `${spring.vacationName}中 · 2026–2027 学年已结束`,
+    };
+  }
+  return { sem: null, phase: 'unknown', tod: today, todayISO: tIso, dow, label: '', text: ACADEMIC_CALENDAR.year };
+}
+
+function calendarCountdown() {
+  const status = academicStatus();
+  const items = EXAM_MILESTONES.map((m) => {
+    const days = calDaysUntil(m.date);
+    return Object.assign({}, m, { days, weekday: calWeekday(m.date), md: calShort(m.date), past: days < 0 });
+  });
+  const upcoming = items.filter((x) => x.days >= 0);
+  const nextExam = upcoming.find((x) => x.type === 'exam') || null;
+  let focus = null;
+  if (status.phase === 'exam' && status.sem) {
+    const s = status.sem;
+    const endDays = Math.max(0, Math.round((calDate(s.examEnd) - calToday()) / 86400000));
+    focus = {
+      name: '期末考试周', ongoing: true, type: 'exam', emoji: '📝', days: endDays,
+      date: s.examEnd, weekday: calWeekday(s.examEnd),
+      note: `${s.examLabel} · ${s.vacationStart} ${s.vacationName}开始`,
+    };
+  } else if (nextExam && nextExam.days <= 120) {
+    focus = nextExam;
+  } else if (upcoming.length) {
+    focus = upcoming[0];
+  }
+  return { status, items, upcoming, nextExam, focus, todayISO: calISO(calToday()) };
+}
+
+/* 大号倒计时文字：距离 X 还有 N 天 / 考试周进行中 N 天后结束 */
+function examFocusHtml(focus) {
+  if (!focus) return '<span class="ef-pre">2026–2027 学年校历节点已结束</span>';
+  if (focus.ongoing) {
+    return `<span class="ef-pre">期末考试周进行中 · 还剩</span><span class="ef-num">${focus.days}</span><span class="ef-unit">天结束</span><span class="ef-date">${esc(focus.date)} ${esc(focus.weekday || '')}</span>`;
+  }
+  return `<span class="ef-pre">距离 <strong>${esc(focus.name)}</strong> 还有</span><span class="ef-num">${focus.days}</span><span class="ef-unit">天</span><span class="ef-date">${esc(focus.date)} ${esc(focus.weekday || '')}</span>`;
+}
+
+function examMilestoneTileHtml(m) {
+  return `<a class="exam-tile${m.type === 'exam' ? ' is-exam' : ''}" href="#/exam">
+    <span class="et-emoji">${m.emoji}</span>
+    <span class="et-info"><strong>${esc(m.name)}</strong><small>${esc(m.md)} ${esc(m.weekday)}</small></span>
+    <span class="et-days">${m.days === 0 ? '<b>今天</b>' : `<b>${m.days}</b><i>天</i>`}</span>
+  </a>`;
+}
+
+/* 首页的考试倒计时条 */
+function examStripHtml() {
+  const cd = calendarCountdown();
+  if (!cd.focus) return '';
+  const st = cd.status;
+  const tiles = cd.upcoming.slice(0, 3).map(examMilestoneTileHtml).join('');
+  return `<section class="wrap exam-strip" id="examStrip">
+    <div class="exam-panel">
+      <div class="exam-copy">
+        <div class="eyebrow">EXAM COUNTDOWN · ${esc(ACADEMIC_CALENDAR.year)}</div>
+        <div class="ef-line">${examFocusHtml(cd.focus)}</div>
+        <div class="exam-status">${icon('calendar', 'ic-sm')} ${esc(st.text)}</div>
+      </div>
+      <div class="exam-tiles">${tiles}</div>
+      <a class="btn btn-gold btn-sm exam-link" href="#/exam">校历 · 真题 ${icon('arrow', 'ic-sm')}</a>
+    </div>
+  </section>`;
+}
+
+/* 单周行（周日 → 周六，与原表一致） */
+function calendarRowHtml(sem, week, sunday, eventMap, todayISO, activity, lastRowMonth) {
+  const rowStartMonth = sunday.getMonth() + 1;
+  let cells = '';
+  for (let i = 0; i < 7; i++) {
+    const d = calAddDays(sunday, i);
+    const iso = calISO(d);
+    const evs = eventMap[iso] || [];
+    const dow = d.getDay();
+    const showMon = d.getDate() === 1 || (i === 0 && lastRowMonth !== rowStartMonth);
+    const cls = ['cal-cell', dow === 0 ? 'sun' : '', dow === 6 ? 'sat' : '', iso === todayISO ? 'today' : '', week === 0 ? 'pre' : ''].filter(Boolean).join(' ');
+    cells += `<td class="${cls}" title="${iso} ${calWeekday(iso)}">
+      <div class="cal-daynum">${d.getDate()}${showMon ? `<small>${d.getMonth() + 1}月</small>` : ''}</div>
+      ${evs.map((e) => `<span class="cal-ev ev-${e.type}">${esc(e.name)}</span>`).join('')}
+    </td>`;
+  }
+  const wkLabel = week === 0 ? '—' : `第${CAL_WEEK_CN[week] || week}周`;
+  const act = activity ? `<span class="cal-act-tag${activity === '考试周' ? ' exam' : ' teach'}">${esc(activity)}</span>` : '';
+  const isCur = week > 0 && todayISO >= calISO(sunday) && todayISO <= calISO(calAddDays(sunday, 6));
+  return `<tr class="${week === 0 ? 'cal-pre-row' : ''}${isCur ? ' is-cur' : ''}">
+    <th class="cal-wk" scope="row">${wkLabel}</th>
+    <td class="cal-act">${act}</td>${cells}
+  </tr>`;
+}
+
+function calendarSemesterHtml(sem) {
+  const eventMap = {};
+  (sem.events || []).forEach((e) => { (eventMap[e.date] = eventMap[e.date] || []).push(e); });
+  const todayISO = calISO(calToday());
+  const w1 = calDate(sem.week1Sunday);
+  const pre = calDate(sem.preSunday);
+  let lastRowMonth = 0;
+  let rows = calendarRowHtml(sem, 0, pre, eventMap, todayISO, '', lastRowMonth);
+  lastRowMonth = pre.getMonth() + 1;
+  for (let w = 1; w <= sem.weeks; w++) {
+    const sun = calAddDays(w1, (w - 1) * 7);
+    rows += calendarRowHtml(sem, w, sun, eventMap, todayISO, (sem.activities || {})[w] || '', lastRowMonth);
+    lastRowMonth = sun.getMonth() + 1;
+  }
+  const headCells = CAL_WEEKDAYS.map((w, i) => `<th class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">星期${w[1]}</th>`).join('');
+  return `<div class="cal-scroll"><table class="cal-table">
+    <thead><tr><th class="cal-wk">周次</th><th class="cal-act">教学活动</th>${headCells}</tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
+
+function examPageHtml() {
+  const cd = calendarCountdown();
+  const st = cd.status;
+  if (!S.exam.sem) S.exam.sem = st.sem ? st.sem.id : ACADEMIC_CALENDAR.semesters[0].id;
+  const sem = ACADEMIC_CALENDAR.semesters.find((s) => s.id === S.exam.sem) || ACADEMIC_CALENDAR.semesters[0];
+  const tabs = ACADEMIC_CALENDAR.semesters.map((s) => `<button class="cal-tab${s.id === sem.id ? ' active' : ''}" type="button" data-action="exam-sem" data-sem="${s.id}">${esc(s.short)}${st.sem && st.sem.id === s.id ? '<span>当前</span>' : ''}</button>`).join('');
+  const upList = cd.upcoming.slice(0, 5).map((m) => `<a class="eo-up${m.type === 'exam' ? ' is-exam' : ''}" href="#examCalendar">
+      <span class="eo-emoji">${m.emoji}</span>
+      <span class="eo-upname">${esc(m.name)}</span>
+      <span class="eo-update">${esc(m.md)} ${esc(m.weekday)}</span>
+      <span class="eo-updays">${m.days === 0 ? '就是今天' : `还有 <b>${m.days}</b> 天`}</span>
+    </a>`).join('');
+
+  const tasks = EXAM_2026.tasks.map((t) => `<div class="paper-task">
+      <div class="pt-head"><span class="pt-no">第 ${esc(t.no)} 题</span><span class="pt-title">${esc(t.title)}</span><span class="pt-score">${esc(t.score)}</span></div>
+      <ul class="pt-ask">${t.ask.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <details class="paper-answer"><summary>${icon('book', 'ic-sm')} 参考结果 / 答题要点</summary><ul>${t.key.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>
+    </div>`).join('');
+
+  const examLinks = (EXAM_2026.links || []).map((l) => l.url
+    ? `<a class="ep-link" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener"><strong>${esc(l.label)}</strong><small>${esc(l.note || '')}</small>${icon('external', 'ic-sm')}</a>`
+    : `<div class="ep-link is-local"><strong>${esc(l.label)}</strong><small>${esc(l.note || '')}</small></div>`).join('');
+
+  const paperLinks = PAPER_LINKS.map((x) => `<a class="res-card tone-${x.tone}" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">
+      <div class="res-top"><span class="res-tag">${esc(x.tag)}</span>${icon('external', 'ic-sm')}</div>
+      <strong>${esc(x.title)}</strong>
+      ${x.meta ? `<small class="res-meta">${esc(x.meta)}</small>` : ''}
+      <p>${esc(x.desc)}</p>
+      <span class="res-open">打开资料 ${icon('arrow', 'ic-sm')}</span>
+    </a>`).join('');
+
+  const warnList = WARN_PAPERS.map((x) => `<li><a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">${esc(x.title)} ${icon('external', 'ic-sm')}</a><p>${esc(x.desc)}</p></li>`).join('');
+  const tips = PAPER_TIPS.map((x) => `<li>${esc(x)}</li>`).join('');
+  const practice = EXAM_PRACTICE.map((p, i) => `<details class="quiz-item">
+      <summary><span class="quiz-no">${pad2(i + 1)}</span><span class="quiz-tag">${esc(p.tag)}</span><span class="quiz-q">${esc(p.q)}</span><span class="quiz-plus">＋</span></summary>
+      <div class="quiz-a"><strong>参考答案</strong><p>${esc(p.a)}</p></div>
+    </details>`).join('');
+  const libs = LIBRARY_LINKS.map((x) => `<a class="lib-card tone-${x.tone || 'official'}" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">
+      <div class="lib-ico">${esc((x.title || '资').slice(0, 1))}</div>
+      <div class="lib-body">
+        <div class="res-top"><span class="res-tag">${esc(x.tag)}</span>${icon('external', 'ic-sm')}</div>
+        <strong>${esc(x.title)}</strong>
+        <p>${esc(x.desc)}</p>
+        <span class="lib-cta">${esc(x.cta || '打开')} ${icon('arrow', 'ic-sm')}</span>
+      </div>
+    </a>`).join('');
+
+  return `<section class="sub-header exam-sub">
+    <div class="wrap">
+      ${crumbsHtml([['首页', '#/'], ['校历 · 真题']])}
+      <div class="sub-head-row">
+        <div>
+          <div class="eyebrow">CALENDAR · EXAMS · LIBRARY</div>
+          <h1>校历 · 真题</h1>
+          <p class="sec-sub">2026–2027 学年校历与考试倒计时、GIS 实践考核回忆版与练习题、图书馆 / 知网入口，都在这一页。</p>
+          <div class="notes-chips exam-head-chips">
+            <span class="pill pill-green">${icon('calendar', 'ic-sm')} ${esc(st.text)}</span>
+            <span class="pill pill-gold">校历：学校发布图片 · 2026-12-25 抄录</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap exam-overview-sec">
+    <div class="exam-overview panel">
+      <div class="eo-left">
+        <div class="eyebrow">COUNTDOWN · ${esc(ACADEMIC_CALENDAR.year)}</div>
+        <div class="eo-status">${esc(st.text)}</div>
+        <div class="ef-line">${examFocusHtml(cd.focus)}</div>
+        <p class="eo-note">${esc((cd.focus && cd.focus.note) || '校历节点来自学校 2026–2027 学年校历；节假日调休 / 考试安排以学校最新通知为准。')}</p>
+      </div>
+      <div class="eo-right">
+        <div class="eo-up-title">${icon('flag', 'ic-sm')} 接下来的节点</div>
+        ${upList ? `<div class="eo-up-list">${upList}</div>` : '<div class="empty-note">2026–2027 学年校历节点已结束。</div>'}
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap exam-cal-sec" id="examCalendar">
+    ${sectionHead('ACADEMIC CALENDAR', '2026–2027 学年校历', '湖南科技大学 2026–2027 学年第一、第二学期校历（按学校发布图片逐格抄录；周次从星期日开始，和原表一致）。', { href: ACADEMIC_CALENDAR.officialUrl, text: '本科生院 · 教学周历', external: true })}
+    <div class="cal-tabs" role="tablist">${tabs}</div>
+    <div class="cal-card panel">
+      <div class="cal-card-head">
+        <div><strong>${esc(sem.name)}</strong><small>${esc(sem.note || '')}</small></div>
+        <div class="cal-key">
+          <span>${icon('calendar', 'ic-sm')} 第1周 ${esc(calShort(sem.week1Sunday))} – ${esc(calShort(calISO(calAddDays(calDate(sem.week1Sunday), 6))))}</span>
+          <span>${icon('flag', 'ic-sm')} 考试周 ${esc(sem.examStart)} 起</span>
+          <span>${icon('spark', 'ic-sm')} ${esc(sem.vacationName)} ${esc(sem.vacationStart)} 开始</span>
+        </div>
+      </div>
+      ${calendarSemesterHtml(sem)}
+      <div class="cal-legend">
+        <span><i class="cal-dot d-start"></i>开始上课</span>
+        <span><i class="cal-dot d-festival"></i>节假日</span>
+        <span><i class="cal-dot d-teach"></i>教学礼拜</span>
+        <span><i class="cal-dot d-exam"></i>考试周</span>
+        <span><i class="cal-dot d-vacation"></i>假期</span>
+        <span class="cal-legend-tip">${icon('calendar', 'ic-sm')} 金色描边 = 今天（${esc(cd.todayISO)}）</span>
+      </div>
+      <p class="cal-note">${icon('flag', 'ic-sm')} 校历来源：${esc(ACADEMIC_CALENDAR.source)}；学期起止、考试周、假期以学校 / 本科生院最新通知为准；节假日调休、期末考试具体安排请留意教务通知。</p>
+    </div>
+  </section>
+
+  <section class="section wrap exam-paper-sec" id="examPapers">
+    ${sectionHead('PAST PAPERS & PRACTICE', '真题 · 练习题', '先说结论：HNUST GIS 课程的官方原卷网上基本找不到公开版。这里放「本次实践考核回忆版 + 公开能查到的资料线索 + 原创练习题」，并帮你甄别哪些网传试卷别当原题。', { href: 'https://github.com/Arecanronglin/gis-practice-exam', text: 'GIS 实践考试 skill', external: true })}
+    <div class="paper-finding">${icon('flag', 'ic-sm')}<div><strong>找题结论：</strong>网上没有找到湖南科技大学《GIS软件与地图制图》的官方历年原卷。能查到的只有：① 第三方文库的<b>复习资料 / 疑似往年测量学参考答案</b>；② 一批标着校名的“期末试卷”，多数看内容和模板像是 <b>AI 生成的模拟卷</b>（不建议花钱）；③ 考研 812 测绘学基础大纲 / 资料。最有用的是：<b>本次 2026-12-25 实践考核</b> + 按考点自己练（下面 12 题）。</div></div>
+
+    <div class="exam-paper-card panel">
+      <div class="ep-head">
+        <div><span class="ep-badge">${esc(EXAM_2026.badge)}</span><h3>${esc(EXAM_2026.title)}</h3></div>
+        <div class="ep-meta">${EXAM_2026.meta.map((x) => `<span>${esc(x)}</span>`).join('')}</div>
+      </div>
+      <p class="ep-intro">${esc(EXAM_2026.intro)}</p>
+      <div class="ep-keynums">
+        <span><b>4610 → 4525</b> 2014 投影</span>
+        <span><b>18</b> 个入库要素</span>
+        <span><b>1692.64 m</b> 最短路径</span>
+        <span><b>7.0526 min</b> 时间成本</span>
+        <span><b>17 页</b> 答题报告</span>
+      </div>
+      ${tasks}
+      <div class="ep-links">${examLinks}</div>
+      <p class="ep-remark">${icon('flag', 'ic-sm')} ${esc(EXAM_2026.remark)}</p>
+    </div>
+
+    <div class="paper-sub">
+      <h3>${icon('search', 'ic-sm')} 公开能查到的真题 / 复习资料线索</h3>
+      <p>都是第三方文库（需登录 / 积分 / VIP）；不是本站资料，真实性、年份、是否对应当前课程请自行核对，别盲目付费。</p>
+    </div>
+    <div class="res-grid">${paperLinks}</div>
+
+    <div class="paper-warn">
+      <div class="pw-head">${icon('flag', 'ic-sm')} 顺便帮你避雷：这些“期末试卷”建议别当原题</div>
+      <ul>${warnList}</ul>
+      <p class="pw-foot">判断方法：看有没有「出题说明 / 适用专业 / 考试时长」这类统一包装、题目是否像通用选择题拼盘、同一批文档是否模板重复 —— 这类多为 AI 生成的模拟卷；官方原卷一般不会长这样，也不会在文库卖。</p>
+    </div>
+
+    <div class="paper-sub">
+      <h3>${icon('book', 'ic-sm')} 原创练习题 <small>${EXAM_PRACTICE.length} 题 · 点开看答案</small></h3>
+      <p>按本次实践考核和 GIS 基础整理；先自己答，再点开参考答案。</p>
+    </div>
+    <div class="quiz-list">${practice}</div>
+
+    <div class="paper-tips">
+      <h4>${icon('flag', 'ic-sm')} 怎么找更多 / 怎么用这些资料</h4>
+      <ol>${tips}</ol>
+    </div>
+  </section>
+
+  <section class="section wrap exam-lib-sec" id="examLibrary">
+    ${sectionHead('LIBRARY & DATABASES', '图书馆 · 知网 · 数据库', '校内 IP 可直接访问已购数据库；校外用 CARSI（融合门户账号）或 WebVPN。知网 / 万方全文权限以图书馆当年购买为准，从图书馆「数字资源」进最稳。', { href: 'https://lib.hnust.edu.cn/', text: '图书馆官网', external: true })}
+    <div class="lib-grid">${libs}</div>
+    <div class="lib-note">${icon('lock', 'ic-sm')} 说明：CARSI 校外访问说明来自图书馆公众号（用融合门户账号登录，20+ 数据库已开通，含知网、万方等）；具体支持列表、账号与权限以图书馆最新通知为准。</div>
+  </section>`;
+}
+
+function renderExamPage() {
+  const st = academicStatus();
+  if (!S.exam.sem) S.exam.sem = st.sem ? st.sem.id : ACADEMIC_CALENDAR.semesters[0].id;
+  document.getElementById('view').innerHTML = examPageHtml();
+  const nav = document.getElementById('mainNav');
+  if (nav) nav.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.nav === 'exam'));
+}
+
+/* ------------------------------------------------------------------ */
 /* 数据加载 / 事件                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -3082,6 +3450,12 @@ document.addEventListener('click', async (ev) => {
     st.data = null;
     st.error = '';
     await loadExtra(cid, clz, 'materials');
+  } else if (action === 'exam-sem') {
+    ev.preventDefault();
+    S.exam.sem = trg.getAttribute('data-sem') || 'fall';
+    renderExamPage();
+    const calSec = document.getElementById('examCalendar');
+    if (calSec) calSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } else if (action === 'ykt-qr-refresh') {
     ev.preventDefault();
     startYktQr(true);
