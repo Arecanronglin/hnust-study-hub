@@ -321,6 +321,7 @@ function afterRender() {
       renderCourseArea();
     });
   }
+  if (S.route.name === 'home') { loadDashboard(); loadPersonal(); }
   if (S.route.name === 'hnust') {
     initOfficialFrame(false);
     hnustInitConnect();
@@ -455,6 +456,8 @@ function onLoginSuccess(d) {
   S.user = d.user || S.user;
   S.courses = d.courses || [];
   S.detail = {};
+  S.extras = {};
+  resetDashboard();
   S.qr = { phase: 'success' };
   renderHeader();
   renderRoute({ scroll: false });
@@ -493,6 +496,8 @@ async function doLogout() {
   S.user = null;
   S.courses = [];
   S.detail = {};
+  S.extras = {};
+  resetDashboard();
   S.qr = { phase: 'idle' };
   renderHeader();
   await renderRoute({ scroll: false });
@@ -509,6 +514,8 @@ async function doRelogin() {
   S.user = null;
   S.courses = [];
   S.detail = {};
+  S.extras = {};
+  resetDashboard();
   S.qr = { phase: 'idle' };
   renderHeader();
   await renderRoute({ scroll: false });
@@ -880,7 +887,7 @@ function hnustHomeHtml() {
   const h = S.hnust;
   let body;
   if (!h) {
-    body = `<div class="panel"><div class="loading-inline"><span class="spinner"></span> 正在加载湖南科技大学官网资讯…</div></div>`;
+    body = S.hnustLoading ? `<div class="panel"><div class="loading-inline"><span class="spinner"></span> 正在加载湖南科技大学官网资讯…</div></div>` : '<p class="dash-warning">暂时无法读取校园资讯，请稍后重试。</p>';
   } else {
     const news = h.news || [];
     const notices = h.notices || [];
@@ -901,6 +908,7 @@ function hnustHomeHtml() {
   }
   return `<section class="section wrap" id="hnustHome">
     ${sectionHead('湖南科技大学 · HNUST', '湖科大 · 校园资讯', '学校官网与本科生院的最新动态，点击标题可跳到官方原文。', { href: '#/hnust', text: '更多湖科大资讯' })}
+    ${campusFreshnessHtml(h)}
     ${body}
     ${mottoBandHtml()}
   </section>`;
@@ -937,13 +945,17 @@ function homeHtml() {
   if (any) blocks.push(courseGridHtml(all));
   if (!S.loggedIn) blocks.push(loginPanelHtml('cx'));
   if (!S.zhs.loggedIn) blocks.push(loginPanelHtml('zhs'));
-  return `${heroHtml()}
+  const dashboardFirst = any || S.ykt.loggedIn;
+  return `${dashboardFirst ? dashboardHtml() : heroHtml()}
+  ${dashboardFirst && !S.demo ? '<section class="wrap personal-wrap">' + personalHtml() + '</section>' : ''}
   ${quickAccessHtml()}
   ${examStripHtml()}
+  ${!dashboardFirst && !S.demo ? '<section class="wrap personal-wrap">' + personalHtml() + '</section>' : ''}
   <section class="section wrap" id="coursesSec">
     ${sectionHead('学习通 × 知到 · MY COURSES', '我的课程', sub, { href: '#/courses', text: '全部课程' })}
     <div class="course-stack">${blocks.join('')}</div>
   </section>
+  ${dashboardFirst ? heroHtml() : ''}
   ${hnustHomeHtml()}`;
 }
 
@@ -1074,6 +1086,7 @@ function detailChaptersHtml(d, openUrlFallback) {
 
 /* -------------------- 课程扩展：资料 / 作业 / 考试 / 通知 -------------------- */
 
+const EXTRA_TTL = 120000;
 const COURSE_TABS = [['chapters', '章节'], ['materials', '资料'], ['works', '作业'], ['exams', '考试'], ['notices', '通知']];
 
 function extraState(courseId, clazzId) {
@@ -1203,7 +1216,7 @@ function extraTabHtml(tab, ex, basic, openUrl) {
     const center = data.noticeCenterUrl || 'https://notice.chaoxing.com/pc/notice/myNotice';
     const rows = items.map((it) => `<a class="extra-row extra-row-link" href="${esc(safeUrl(it.url, center))}" target="_blank" rel="noopener">
       ${extraIcon('notice')}
-      <div class="extra-main"><div class="extra-title">${!it.isRead ? '<span class="unread-dot"></span>' : ''}${esc(it.title)}</div><div class="extra-meta">${esc(it.sendTime || '')}${it.sender ? ' · ' + esc(it.sender) : ''}</div>${it.summary ? `<div class="extra-sub">${esc(it.summary)}</div>` : ''}</div>
+      <div class="extra-main"><div class="extra-title">${it.isRead === false ? '<span class="unread-dot"></span>' : ''}${esc(it.title)}</div><div class="extra-meta">${esc(it.sendTime || '')}${it.sender ? ' · ' + esc(it.sender) : ''}</div>${it.summary ? `<div class="extra-sub">${esc(it.summary)}</div>` : ''}</div>
       <div class="extra-ops">${icon('chevron', 'ic-sm')}</div>
     </a>`).join('');
     return `${cnHtml}
@@ -1218,10 +1231,11 @@ function detailTabBodyHtml(basic, d, ex, openUrl) {
   return extraTabHtml(ex.tab, ex, basic, openUrl);
 }
 
-async function loadExtra(courseId, clazzId, tab) {
+async function loadExtra(courseId, clazzId, tab, force = false) {
   const ex = extraState(courseId, clazzId);
   const st = ex[tab];
   if (!st || st.loading) return;
+  if (S.demo) { st.requested = true; st.error = '演示模式不含此页签的真实数据。'; renderDetailTabArea(courseId, clazzId); return; }
   st.loading = true;
   st.requested = true;
   st.error = '';
@@ -1235,10 +1249,14 @@ async function loadExtra(courseId, clazzId, tab) {
     const stack = st.stack || [];
     const top = stack.length ? stack[stack.length - 1] : null;
     if (top) url += '?folder=' + encodeURIComponent(top.id);
+  } else if (tab === 'works' && force) {
+    url += '?force=true';
   }
   try {
     const r = await api(url);
+    if (S.extras[String(courseId) + "_" + String(clazzId)] !== ex) return;
     st.data = r || null;
+    if (r && r.ok) st.updatedAt = Date.now();
     if (!r || !r.ok) {
       st.error = (r && r.error) || '读取失败';
       st.needLogin = !!(r && r.needLogin);
@@ -1249,6 +1267,7 @@ async function loadExtra(courseId, clazzId, tab) {
     st.needLogin = !!(e && e.data && e.data.needLogin);
   }
   st.loading = false;
+  if (S.extras[String(courseId) + "_" + String(clazzId)] !== ex) return;
   if (S.route.name === 'course' && String(S.route.courseId) === String(courseId) && String(S.route.clazzId) === String(clazzId)) {
     renderDetailTabArea(courseId, clazzId);
   }
@@ -1266,6 +1285,11 @@ function renderDetailTabArea(courseId, clazzId) {
   const body = document.getElementById('detailTabBody');
   if (body) body.innerHTML = detailTabBodyHtml(basic, d, ex, openUrl);
   document.querySelectorAll('.detail-tab').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === ex.tab));
+  const updated = document.getElementById("extraUpdated");
+  const selected = ex.tab === "chapters" ? d : ex[ex.tab];
+  if (updated) updated.textContent = selected.loading ? "读取中…" : selected.error ? "读取失败，请重试" : selected.updatedAt ? "更新于 " + new Date(selected.updatedAt).toLocaleTimeString("zh-CN") : "";
+  const refresh = document.querySelector('[data-action="detail-refresh"]');
+  if (refresh) refresh.disabled = !!selected.loading || !!S.demo;
   const chip = document.getElementById('detailChip');
   if (chip) {
     const inner = extraChipInner(d, ex);
@@ -1316,6 +1340,7 @@ function courseDetailHtml(basic, d) {
           <span class="chapter-count" id="detailChip"${chipInner ? '' : ' style="display:none"'}>${chipInner}</span>
         </div>
         ${detailTabsHtml(basic, ex)}
+        <div class="extra-refresh"><span id="extraUpdated"></span><button class="btn btn-outline btn-xs" type="button" data-action="detail-refresh">${icon('refresh','ic-sm')} 刷新当前页签</button></div>
         <div class="detail-tab-body" id="detailTabBody">${detailTabBodyHtml(basic, d, ex, openUrl)}</div>
       </div>
       <aside>
@@ -1342,7 +1367,7 @@ function courseDetailHtml(basic, d) {
   </div>`;
 }
 
-async function renderCoursePage(courseId, clazzId) {
+async function renderCoursePage(courseId, clazzId, force = false) {
   const view = document.getElementById('view');
   if (!S.loggedIn) {
     view.innerHTML = `<section class="sub-header"><div class="wrap">
@@ -1367,19 +1392,24 @@ async function renderCoursePage(courseId, clazzId) {
     const dv = { loading: false, data: dd, error: dd ? '' : '演示模式只收录了一门课的章节样例；扫码登录后可查看真实目录。', needLogin: false, requested: true };
     S.detail[key] = dv;
     view.innerHTML = courseDetailHtml(basic, dv);
+    renderDetailTabArea(courseId, clazzId);
     return;
   }
   let d = S.detail[key];
+  if (force || (d && !d.loading && d.updatedAt && Date.now() - d.updatedAt >= 300000)) d = null;
   if (!d) {
     d = S.detail[key] = { loading: true, data: null, error: '', needLogin: false, requested: false };
   }
   view.innerHTML = courseDetailHtml(basic, d);
+  renderDetailTabArea(courseId, clazzId);
   if (d.loading && !d.requested) {
     d.requested = true;
     try {
-      const r = await api(`/api/course/${encodeURIComponent(courseId)}/${encodeURIComponent(clazzId)}`);
+      const r = await api(`/api/course/${encodeURIComponent(courseId)}/${encodeURIComponent(clazzId)}${force ? "?force=true" : ""}`);
+      if (S.detail[key] !== d) return;
       if (r && r.ok) {
         d.data = r;
+        d.updatedAt = Date.now();
         d.loading = false;
         d.error = '';
       } else {
@@ -1393,10 +1423,16 @@ async function renderCoursePage(courseId, clazzId) {
       d.loading = false;
       d.error = '网络错误：' + ((e && e.message) || e);
     }
-    if (S.route.name === 'course' && String(S.route.courseId) === String(courseId) && String(S.route.clazzId) === String(clazzId)) {
+    if (S.detail[key] === d && S.route.name === 'course' && String(S.route.courseId) === String(courseId) && String(S.route.clazzId) === String(clazzId)) {
       view.innerHTML = courseDetailHtml(basic, d);
       afterRender();
+      renderDetailTabArea(courseId, clazzId);
     }
+  }
+  const ex = extraState(courseId, clazzId);
+  if (S.route.name === 'course' && String(S.route.courseId) === String(courseId) && String(S.route.clazzId) === String(clazzId) &&
+      ex.tab !== 'chapters' && (!ex[ex.tab].requested || Date.now() - (ex[ex.tab].updatedAt || 0) >= EXTRA_TTL)) {
+    await loadExtra(courseId, clazzId, ex.tab);
   }
 }
 
@@ -1748,6 +1784,14 @@ async function hnustDisconnect() {
   toast('已断开校内连接');
 }
 
+function campusFreshnessHtml(h) {
+  const stale = h && h.stale;
+  const labels = {www: '学校官网', jwc: '本科生院'};
+  const sources = stale ? (h.staleSources || []).map(x => labels[x] || x).join('、') : '';
+  return `<div class="campus-freshness"><span>${stale ? '部分来源暂不可用：' + esc(sources) + '（保留上次缓存）' :
+     h && h.updatedAt ? '最近更新：' + esc(h.updatedAt) : '资讯尚未同步'}</span><button class="btn btn-outline btn-xs" type="button" data-action="campus-refresh" ${S.hnustLoading ? 'disabled' : ''}>${icon('refresh','ic-sm')} 刷新校园资讯</button></div>`;
+}
+
 function hnustHtml() {
   const h = S.hnust || {};
   const news = h.news || [];
@@ -1781,6 +1825,7 @@ function hnustHtml() {
     </div>
     <section class="h-section">
       ${sectionHead('CAMPUS NEWS', '校园资讯', updated ? updated + ' · 点击标题查看官方原文' : '来自学校官网与本科生院的最新动态。', { href: 'https://news.hnust.edu.cn/', text: '新闻网', external: true })}
+      ${campusFreshnessHtml(h)}
       <div class="hnust-grid">
         <div class="panel">
           <div class="panel-head"><div class="panel-title">${icon('spark')} 科大要闻</div><a class="tiny-link" href="https://news.hnust.edu.cn/" target="_blank" rel="noopener">新闻网 ${icon('external', 'ic-sm')}</a></div>
@@ -1891,12 +1936,12 @@ function studyHtml() {
     <div class="study-warn">${icon('flag')}<div><strong>先把话说在前面：</strong>这个脚本只替你点「视频 → 播放 → 下一节」，<b>不伪造进度、不自动提交答案、不碰考试</b>；平台规则禁止刷课，自动化操作有被风控 / 封号的风险，用不用、怎么用请自己判断。遇到弹题，脚本会暂停并让 AI 给「提示」，<b>选哪个、交不交还是你自己点</b>；验证码 / 章节测验请手动处理。</div></div>
     <div class="study-grid">
       <div class="panel study-card">
-        <div class="study-card-head"><div class="panel-title">${icon('play')} 自动播放脚本</div><span class="pill pill-green">学习通 · v0.1</span></div>
+        <div class="study-card-head"><div class="panel-title">${icon('play')} 自动播放脚本</div><span class="pill pill-green">学习通 · v0.2（开发）</span></div>
         <ol class="study-steps">
           <li><b>1</b><span>给 Edge 安装 <a href="https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd" target="_blank" rel="noopener">篡改猴（Tampermonkey）</a> 扩展；已经有油猴 / 脚本管理器也行。</span></li>
           <li><b>2</b><span>点下面「下载脚本」；在篡改猴管理面板 →「添加新脚本」→ 粘贴脚本 → 保存。也可以点「复制脚本」再粘贴。</span></li>
           <li><b>3</b><span>打开学习通任意课程的章节页（<code>mooc1.chaoxing.com/…/studentstudy…</code>），右下角会出现「湖科大 · 自动播放」小面板。</span></li>
-          <li><b>4</b><span>打开面板里的开关：它会自动点「视频」页签、静音播放、播完点「下一节」。倍速 / 静音 / 停止都在面板里。</span></li>
+          <li><b>4</b><span>打开面板里的开关：它会识别正常与跨域嵌入播放器，自动开始真实播放；只有确认官方任务点完成才尝试下一节，其他情况提示手动处理。倍速以播放器实际允许的档位为准。</span></li>
           <li><b>5</b><span><b>弹题 AI 提示</b>：检测到弹题会暂停视频，把题目发给「模型 API 设置」里的模型，显示「建议答案 + 解析」；<b>不会自动选择/提交</b>，你确认后自己点。面板里可关「弹题AI」，也支持「手动粘贴题目问 AI」。</span></li>
         </ol>
         <div class="study-actions">
@@ -1904,6 +1949,7 @@ function studyHtml() {
           <button class="btn btn-outline btn-sm" type="button" data-action="copy-userscript">${icon('copy', 'ic-sm')} 复制脚本</button>
           <span class="study-tip-inline">只操作学习通章节页 · 不发送任何密码</span>
         </div>
+        <p class="study-tip">${icon('refresh', 'ic-sm')} <b>脚本不生效？</b> 先确认已更新为 v0.2、脚本管理器已授予学习通网站权限，并停用旧版和其他重复脚本；在官方章节视频页刷新。看到「嵌入播放器」表示已识别跨域视频。验证码、权限限制或不支持的播放器仍需手动处理。当前开发版尚未使用真实账号验证。</p>
         <p class="study-tip">${icon('book', 'ic-sm')} 知到的视频目录与完成度已经接在「知到课程」里了；自动播放脚本目前只针对学习通，知到暂不自动播放。</p>
       </div>
       <div class="panel study-card">
@@ -3114,11 +3160,11 @@ function pkuSectionHtml() {
       if (!sec) { sec = { name: sn, files: [] }; secs.push(sec); }
       sec.files.push(f);
     });
-    const secHtml = secs.map((s) => `${secs.length > 1 && s.name ? `<div class="pku-sec"><span>${esc(s.name)}</span><small>${s.files.length} 份</small></div>` : ''}<div class="pku-files">${s.files.map((f) => `<a class="pku-file" href="${esc(f.url)}" target="_blank" rel="noopener" title="${esc(`${f.name}.${f.ext}`)}">
+    const secHtml = secs.map((s) => `${secs.length > 1 && s.name ? `<div class="pku-sec"><span>${esc(s.name)}</span><small>${s.files.length} 份</small></div>` : ''}<div class="pku-files">${s.files.map((f) => `<a class="pku-file resource-unavailable" data-resource-url="${esc(f.url)}" aria-disabled="true" target="_blank" rel="noopener" title="${esc(`${f.name}.${f.ext}`)}">
         <span class="pf-ext pf-${esc(f.ext)}">${esc(String(f.ext || 'file').toUpperCase())}</span>
         <span class="pf-name">${esc(f.name)}</span>
         <span class="pf-size">${esc(pkuBytes(f.size))}</span>
-        <span class="pf-open">${icon('external', 'ic-sm')}</span>
+        <span class="pf-state">未检测</span>
       </a>`).join('')}</div>`).join('');
     return `<details class="pku-group"${g.defaultOpen ? ' open' : ''}>
       <summary>
@@ -3138,7 +3184,7 @@ function pkuSectionHtml() {
       <div class="pku-stats">
         <div><b>${PKU_GROUPS.length}</b><span>组资料</span></div>
         <div><b>${allFiles.length}</b><span>个文件</span></div>
-        <div><b>${esc(pkuBytes(totalBytes))}</b><span>本地占用</span></div>
+        <div><b>${esc(pkuBytes(totalBytes))}</b><span>目录标注总大小</span></div>
         <div><b>${localGroups.length}<small> + ${libGroups.length}</small></b><span>你给的 + libpku</span></div>
       </div>
       <div class="pku-meta">
@@ -3151,6 +3197,8 @@ function pkuSectionHtml() {
       </div>
     </div>
     <div class="pku-note">${icon('lock', 'ic-sm')} 资料存在本机 <code>resources/pku/</code>（不进公开仓库；版权归原作者 / 贡献者，仅供个人学习，请勿二次分发）。PDF / 图片 / 文本直接在线预览，rar / zip / docx 等会下载。换电脑或分享仓库时这些文件不会跟着走。</div>
+    <div class="resource-status" role="status"><span id="resourceStatusText">${resourceStatusHtml()}</span><button class="btn btn-outline btn-sm" type="button" data-action="resource-refresh">重新检测</button></div>
+    <div class="pku-note">缺失资料请按原目录放入 <code>resources/pku/</code> 再检测；libpku 部分可通过 <a href="${esc(PKU_META.site)}" target="_blank" rel="noopener">原资料站 ↗</a> 查找，或在有权限时自行运行 <code>python tools/fetch_pku_libpku.py</code>。本地三组需自行导入，不会自动下载。</div>
     <div class="pku-groups">${groups}</div>
   </section>`;
 }
@@ -3341,6 +3389,8 @@ function renderExamPage() {
   document.getElementById('view').innerHTML = examPageHtml();
   const nav = document.getElementById('mainNav');
   if (nav) nav.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.nav === 'exam'));
+  renderResourceStatus();
+  loadResourceStatus();
 }
 
 /* ------------------------------------------------------------------ */
@@ -3379,15 +3429,19 @@ function zhsErrorHtml() {
   return `<div class="zhs-errorbar">${icon('message', 'ic-sm')}<span>知到已连接，但课程列表没读出来：${esc(S.zhs.lastError)}</span><button class="btn btn-outline btn-xs" type="button" data-action="zhs-refresh">${icon('refresh', 'ic-sm')} 重试</button></div>`;
 }
 
-async function loadHnust() {
+async function loadHnust(force = false) {
+  S.hnustLoading = true;
   try {
-    const d = await api('/api/hnust');
+    const d = await api('/api/hnust' + (force ? '?force=1' : ''));
     if (d && d.ok) S.hnust = d;
   } catch (e) {
     /* 保留已有缓存 */
   }
   S.hnustLoading = false;
-  if (S.route.name === 'home' || S.route.name === 'hnust') {
+  if (S.route.name === 'home') {
+    const section = document.getElementById('hnustHome');
+    if (section) section.outerHTML = hnustHomeHtml();
+  } else if (S.route.name === 'hnust') {
     await renderRoute({ scroll: false });
   }
 }
@@ -3396,7 +3450,33 @@ document.addEventListener('click', async (ev) => {
   const trg = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
   if (!trg) return;
   const action = trg.getAttribute('data-action');
-  if (action === 'login') {
+  if (action === 'campus-refresh') {
+    if (S.hnustLoading) return;
+    trg.disabled = true;
+    await loadHnust(true);
+  } else if (action === 'personal-toggle') {
+    await mutatePersonal('/api/personal-tasks/' + encodeURIComponent(trg.dataset.id) + '/status', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({done: trg.dataset.done === 'true'})
+    });
+  } else if (action === 'personal-delete') {
+    if (window.confirm('确定删除这条本机待办吗？')) await mutatePersonal('/api/personal-tasks/' + encodeURIComponent(trg.dataset.id), {method: 'DELETE'});
+  } else if (action === 'personal-show-done') {
+    Personal.showDone = !Personal.showDone;
+    renderPersonal();
+  } else if (action === 'personal-retry') {
+    await loadPersonal(true);
+  } else if (action === 'dash-filter') {
+    Dashboard.filter = trg.dataset.filter;
+    Dashboard.expanded = false;
+    renderDashboard();
+  } else if (action === 'dash-more') {
+    Dashboard.expanded = !Dashboard.expanded;
+    renderDashboard();
+  } else if (action === 'dash-refresh') {
+    await loadDashboard(true);
+  } else if (action === 'resource-refresh') {
+    await loadResourceStatus();
+  } else if (action === 'login') {
     ev.preventDefault();
     goLogin();
   } else if (action === 'qr-refresh') {
@@ -3501,7 +3581,7 @@ document.addEventListener('click', async (ev) => {
     const ex = extraState(cid, clz);
     ex.tab = tab;
     renderDetailTabArea(cid, clz);
-    if (tab !== 'chapters' && !ex[tab].requested) await loadExtra(cid, clz, tab);
+    if (tab !== 'chapters' && (!ex[tab].requested || Date.now() - (ex[tab].updatedAt || 0) >= EXTRA_TTL)) await loadExtra(cid, clz, tab);
   } else if (action === 'detail-tab-retry') {
     ev.preventDefault();
     const cid = trg.getAttribute('data-cid') || '';
@@ -3513,7 +3593,15 @@ document.addEventListener('click', async (ev) => {
     ex[tab].data = null;
     ex[tab].error = '';
     renderDetailTabArea(cid, clz);
-    await loadExtra(cid, clz, tab);
+    await loadExtra(cid, clz, tab, true);
+  } else if (action === 'detail-refresh') {
+    ev.preventDefault();
+    const r = S.route;
+    if (r.name === "course" && !S.demo) {
+      const ex = extraState(r.courseId, r.clazzId);
+      if (ex.tab === "chapters") await renderCoursePage(r.courseId, r.clazzId, true);
+      else await loadExtra(r.courseId, r.clazzId, ex.tab, true);
+    }
   } else if (action === 'material-folder') {
     ev.preventDefault();
     const cid = trg.getAttribute('data-cid') || '';
@@ -3623,6 +3711,21 @@ document.addEventListener('click', async (ev) => {
     initOfficialFrame(true);
   }
 });
+
+function refreshVisibleData() {
+  if (document.visibilityState !== 'visible' || S.demo) return;
+  const r = S.route;
+  if (r.name === 'home' && Date.now() - Dashboard.at >= 15000) loadDashboard(true);
+  if (r.name === 'course' && S.loggedIn) {
+    const ex = extraState(r.courseId, r.clazzId);
+    const st = ex[ex.tab];
+    if (ex.tab !== 'chapters' && !st.loading && Date.now() - (st.updatedAt || 0) >= 15000) {
+      loadExtra(r.courseId, r.clazzId, ex.tab, true);
+    }
+  }
+}
+document.addEventListener('visibilitychange', refreshVisibleData);
+window.addEventListener('focus', refreshVisibleData);
 
 window.addEventListener('hashchange', () => {
   renderRoute({ scroll: true });

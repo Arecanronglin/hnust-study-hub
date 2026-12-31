@@ -143,7 +143,7 @@ if (-not (Test-Path $venvPy)) {
 }
 
 # 3) 检查/安装基础依赖（不含 AI 笔记的较重依赖）
-$importCode = "import fastapi, uvicorn, httpx, lxml, Crypto, qrcode, PIL, playwright"
+$importCode = "import fastapi, uvicorn, httpx, socksio, lxml, Crypto, qrcode, PIL, playwright"
 & $venvPy -c $importCode 2>$null
 $needInstall = ($LASTEXITCODE -ne 0)
 if ($needInstall) {

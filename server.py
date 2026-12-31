@@ -24,7 +24,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
@@ -37,6 +37,9 @@ import hnust as hn
 import hnust_connect as hc
 import yuketang as ykt
 import zhihuishu as zhs
+from dashboard import normalize_dashboard
+from resource_catalog import inspect_catalog, resolve_resource
+import personal_tasks as pt
 
 # 本地 faster-whisper 模型（放到 D:\HNUSTStudyHub\models 下可跨项目复用；没装则走默认缓存/HTTP ASR）
 NOTES_MODELS_DIR = Path(os.environ.get("HNUST_NOTES_MODELS", r"D:\HNUSTStudyHub\models"))
@@ -56,6 +59,7 @@ YKT_SESSION_FILE = DATA / "ykt_session.json"
 AI_CONFIG_FILE = DATA / "ai_config.json"
 GITHUB_CACHE_FILE = DATA / "github_cache.json"
 DEMO_FILE = DATA / "demo.json"
+PERSONAL_TASKS = DATA / "personal_tasks.json"
 GITHUB_USER = "Arecanronglin"
 
 for d in (DATA, STATIC, COVERS, DEBUG_DIR):
@@ -74,6 +78,9 @@ state: dict[str, Any] = {
     "hnust_at": 0.0,
     "hnust_lock": None,
     "detail_cache": {},
+    "session_epoch": 0,
+    "dashboard_cache": None,
+    "dashboard_lock": None,
     "last_error": "",
     # 知到（智慧树）
     "zhs_client": None,
@@ -209,6 +216,8 @@ def drop_session() -> None:
     state["user"] = None
     state["courses"] = []
     state["detail_cache"] = {}
+    state["session_epoch"] += 1
+    state["dashboard_cache"] = None
     try:
         SESSION_FILE.unlink(missing_ok=True)
     except Exception:
@@ -247,6 +256,9 @@ async def refresh_after_login(save: bool = True) -> bool:
         jobs = await cx.fetch_job_info(client, cs)
         cx.attach_jobs(cs, jobs)
         await cache_covers(cs)
+        state["session_epoch"] += 1
+        state["detail_cache"] = {}
+        state["dashboard_cache"] = None
         state["user"] = prof
         state["courses"] = cs
         state["logged_in"] = True
@@ -608,7 +620,7 @@ async def ensure_hnust(force: bool = False) -> dict[str, Any]:
         if (
             not force
             and state.get("hnust")
-            and time.time() - state.get("hnust_at", 0) < 1800
+            and time.time() - state.get("hnust_at", 0) < (120 if state["hnust"].get("stale") else 1800)
         ):
             return state["hnust"]
         try:
@@ -639,6 +651,7 @@ async def ensure_hnust(force: bool = False) -> dict[str, Any]:
 async def lifespan(app: FastAPI):
     state["client"] = cx.new_client()
     state["qr_lock"] = asyncio.Lock()
+    state["dashboard_lock"] = asyncio.Lock()
     state["hnust_lock"] = asyncio.Lock()
     state["zhs_client"] = zhs.new_client()
     state["zhs_lock"] = asyncio.Lock()
@@ -674,20 +687,46 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="湖科大学习台", lifespan=lifespan)
 
 # 只允许学习通 / 知到页面上的用户脚本调用本机 AI 提示接口（不开放给任意网站）
+HINT_ORIGINS = [
+    "https://mooc1.chaoxing.com",
+    "https://mooc1-1.chaoxing.com",
+    "https://mooc1-2.chaoxing.com",
+    "https://mooc2-ans.chaoxing.com",
+    "https://studyvideoh5.zhihuishu.com",
+    "https://studyh5.zhihuishu.com",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://mooc1.chaoxing.com",
-        "https://mooc1-1.chaoxing.com",
-        "https://mooc1-2.chaoxing.com",
-        "https://mooc2-ans.chaoxing.com",
-        "https://studyvideoh5.zhihuishu.com",
-        "https://studyh5.zhihuishu.com",
-    ],
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_origins=HINT_ORIGINS,
+    allow_methods=["POST", "OPTIONS"],
     allow_headers=["Content-Type", "Accept"],
     allow_credentials=False,
 )
+
+
+@app.middleware("http")
+async def local_origin_guard(request: Request, call_next):
+    # This is a single-user local service. Block untrusted Host and cross-origin
+    # requests to account data/configuration; keep the existing userscript hint route.
+    loopback = {"127.0.0.1", "localhost", "::1"}
+    try:
+        host = request.url.hostname
+        if host not in loopback:
+            return JSONResponse({"ok": False, "error": "只允许本机访问"}, status_code=403)
+        origin = request.headers.get("origin")
+        hint = request.url.path == "/api/ai/hint" and request.method in {"POST", "OPTIONS"}
+        same_origin = not origin or (
+            urlsplit(origin).scheme == request.url.scheme and
+            urlsplit(origin).netloc == request.url.netloc
+        )
+        if not same_origin:
+            if not (hint and (origin in HINT_ORIGINS or (origin or "").startswith(("chrome-extension://", "moz-extension://")))):
+                return JSONResponse({"ok": False, "error": "不允许跨站访问本机数据"}, status_code=403)
+        if request.url.path.startswith("/api/") and request.headers.get("sec-fetch-site") == "cross-site" and not hint:
+            return JSONResponse({"ok": False, "error": "不允许跨站访问本机数据"}, status_code=403)
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "无效请求来源"}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -727,22 +766,20 @@ async def cover_file(filename: str):
 @app.get("/resources/{relpath:path}")
 async def resource_file(relpath: str):
     """本机学习资料（resources/pku/…，不进 git）：PDF / 图片 / 文本在线预览，其它附件下载。"""
-    base = RESOURCES.resolve()
-    try:
-        fp = (base / relpath).resolve()
-        fp.relative_to(base)  # 防路径穿越
-    except (ValueError, OSError):
-        return JSONResponse({"error": "not found"}, status_code=404)
-    if not fp.is_file():
+    fp = resolve_resource(RESOURCES, relpath)
+    if fp is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     mt = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
-    inline = mt.startswith(("application/pdf", "image/", "text/", "video/", "audio/"))
+    # Never execute imported HTML/SVG or other active content in the app origin.
+    inline = mt in {"application/pdf", "image/png", "image/jpeg", "image/gif",
+                    "image/webp", "image/bmp", "text/plain", "text/markdown",
+                    "video/mp4", "audio/mpeg", "audio/wav"}
     return FileResponse(
         fp,
         media_type=mt,
         headers={
             "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(fp.name)}",
-            "Cache-Control": "public, max-age=3600",
+            "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -751,6 +788,52 @@ async def resource_file(relpath: str):
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
+
+
+@app.get("/api/resources/status")
+async def api_resource_status():
+    try:
+        return await asyncio.to_thread(inspect_catalog, STATIC / "pkudata.js", RESOURCES)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return {"ok": False, "error": "资料清单读取失败，请检查程序文件。"}
+
+
+@app.get("/api/personal-tasks")
+async def api_personal_tasks():
+    try:
+        return {"ok": True, "items": pt.read_tasks(PERSONAL_TASKS)}
+    except pt.TaskError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/personal-tasks")
+async def api_add_personal_task(request: Request):
+    try:
+        payload = await request.json()
+        return {"ok": True, "item": pt.create_task(PERSONAL_TASKS, payload)}
+    except (pt.TaskError, ValueError) as exc:
+        return {"ok": False, "error": str(exc) if isinstance(exc, pt.TaskError) else "请求格式无效"}
+
+
+@app.post("/api/personal-tasks/{task_id}/status")
+async def api_update_personal_task(task_id: str, request: Request):
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise pt.TaskError("请求格式无效")
+        return {"ok": True, "item": pt.update_task(PERSONAL_TASKS, task_id, payload.get("done"))}
+    except (pt.TaskError, ValueError) as exc:
+        return {"ok": False, "error": str(exc) if isinstance(exc, pt.TaskError) else "请求格式无效"}
+
+
+@app.delete("/api/personal-tasks/{task_id}")
+async def api_delete_personal_task(task_id: str):
+    try:
+        pt.delete_task(PERSONAL_TASKS, task_id)
+        return {"ok": True}
+    except pt.TaskError as exc:
+        return {"ok": False, "error": str(exc)}
+
 
 @app.get("/api/state")
 async def api_state():
@@ -925,7 +1008,7 @@ async def api_logout():
 
 
 @app.get("/api/course/{course_id}/{clazz_id}")
-async def api_course(course_id: str, clazz_id: str):
+async def api_course(course_id: str, clazz_id: str, force: bool = False):
     if not state.get("logged_in"):
         return {"ok": False, "needLogin": True, "error": "还没有登录学习通，请先扫码登录"}
     key = f"{course_id}_{clazz_id}"
@@ -940,12 +1023,15 @@ async def api_course(course_id: str, clazz_id: str):
     if not course:
         return {"ok": False, "error": "课程不存在，可能已退课或列表已更新"}
     cached = state["detail_cache"].get(key)
-    if cached and time.time() - cached["at"] < 300:
+    if not force and cached and time.time() - cached["at"] < 300:
         return {"ok": True, **cached["data"]}
 
+    epoch = state["session_epoch"]
     data = await cx.fetch_course_detail(
         state["client"], course, debug_dir=str(DEBUG_DIR)
     )
+    if epoch != state["session_epoch"]:
+        return {"ok": False, "needLogin": True, "error": "会话已改变，请重新读取课程。"}
     # 章节的默认链接：带上课程当前 enc；若没有 enc，就退回课程页
     if data.get("ok"):
         if not data.get("openUrl"):
@@ -1235,11 +1321,11 @@ def _find_course(course_id: str, clazz_id: str) -> dict | None:
     )
 
 
-async def _course_with_detail(course_id: str, clazz_id: str) -> tuple[dict | None, dict]:
+async def _course_with_detail(course_id: str, clazz_id: str, force: bool = False) -> tuple[dict | None, dict]:
     course = _find_course(course_id, clazz_id)
     if not course:
         return None, {}
-    detail = await api_course(course_id, clazz_id)
+    detail = await api_course(course_id, clazz_id, force=force)
     return course, detail
 
 
@@ -1255,10 +1341,10 @@ async def api_course_materials(course_id: str, clazz_id: str, folder: str = ""):
 
 
 @app.get("/api/course/{course_id}/{clazz_id}/works")
-async def api_course_works(course_id: str, clazz_id: str):
+async def api_course_works(course_id: str, clazz_id: str, force: bool = False):
     if not state.get("logged_in"):
         return {"ok": False, "items": [], "needLogin": True, "error": "还没有登录学习通，请先扫码登录"}
-    course, detail = await _course_with_detail(course_id, clazz_id)
+    course, detail = await _course_with_detail(course_id, clazz_id, force=force)
     if not course:
         return {"ok": False, "items": [], "error": "课程不存在，可能已退课或列表已更新"}
     ctx = dict(course)
@@ -1279,6 +1365,52 @@ async def api_course_exams(course_id: str, clazz_id: str):
     if not course:
         return {"ok": False, "items": [], "error": "课程不存在，可能已退课或列表已更新"}
     return await cx.fetch_exams(state["client"], course)
+
+
+@app.get("/api/dashboard")
+async def api_dashboard(force: bool = False):
+    if not state.get("logged_in"):
+        return {"ok": False, "needLogin": True, "error": "请先连接学习通"}
+    lock = state["dashboard_lock"]
+    async with lock:
+        if not state.get("logged_in"):
+            return {"ok": False, "needLogin": True, "error": "请先连接学习通"}
+        cached = state["dashboard_cache"]
+        if cached and not force and time.monotonic() - cached["at"] < 90:
+            return cached["data"]
+        epoch = state["session_epoch"]
+        courses = list(state["courses"])
+        sem = asyncio.Semaphore(3)
+
+        async def read(course, kind):
+            cid, clz = str(course.get("courseId") or ""), str(course.get("clazzId") or "")
+            if not cid or not clz:
+                return course, kind, {"ok": False, "error": "课程标识缺失"}
+            async with sem:
+                if epoch != state["session_epoch"]:
+                    return course, kind, {"ok": False, "needLogin": True}
+                try:
+                    if kind == "work":
+                        result = await api_course_works(cid, clz, force=force)
+                    else:
+                        result = await api_course_exams(cid, clz)
+                except Exception as exc:
+                    result = {"ok": False, "error": f"读取失败：{type(exc).__name__}"}
+                return course, kind, result
+
+        async def read_notices():
+            async with sem:
+                try:
+                    return await cx.fetch_notices(state["client"], max_pages=2)
+                except Exception as exc:
+                    return {"ok": False, "error": f"读取失败：{type(exc).__name__}"}
+
+        results = await asyncio.gather(read_notices(), *(read(c, k) for c in courses for k in ("work", "exam")))
+        if epoch != state["session_epoch"] or not state.get("logged_in"):
+            return {"ok": False, "needLogin": True, "error": "会话已改变，请重新读取待办。"}
+        data = normalize_dashboard(results[1:], results[0])
+        state["dashboard_cache"] = {"at": time.monotonic(), "data": data}
+        return data
 
 
 @app.get("/api/course/{course_id}/{clazz_id}/notices")

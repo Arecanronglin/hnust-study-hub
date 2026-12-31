@@ -968,6 +968,8 @@ async def fetch_works(client: httpx.AsyncClient, course: dict, status: int = 0) 
             doc = LH.fromstring(html)
         except Exception:
             return {"ok": False, "items": all_items, "error": "作业列表解析失败"}
+        if not doc.xpath("//div[contains(@class,'bottomList')]"):
+            return {"ok": False, "items": all_items, "error": "未识别到作业列表结构，请在官方页面确认"}
         page_items = 0
         for li in doc.xpath("//div[contains(@class,'bottomList')]/ul/li"):
             url = li.get("data") or ""
@@ -1003,6 +1005,7 @@ async def fetch_works(client: httpx.AsyncClient, course: dict, status: int = 0) 
         "total": max(total, len(all_items)),
         "done": done,
         "pending": max(0, max(total, len(all_items)) - done),
+        "partial": total_pages > 6 or total > len(all_items),
     }
 
 
@@ -1045,6 +1048,8 @@ async def fetch_exams(client: httpx.AsyncClient, course: dict, status: int = 0) 
         doc = LH.fromstring(html)
     except Exception:
         return {"ok": False, "items": [], "error": "考试列表解析失败"}
+    if not doc.xpath("//div[contains(@class,'bottomList')]"):
+        return {"ok": False, "items": [], "error": "未识别到考试列表结构，请在官方页面确认"}
     rel: dict[str, Any] = {}
     mm = re.search(r"TestRelationInfo\s*=\s*(\{.*?\});", html, re.S)
     if mm:
@@ -1054,6 +1059,7 @@ async def fetch_exams(client: httpx.AsyncClient, course: dict, status: int = 0) 
             rel = {}
     list_url = EXAM_LIST_URL + "?" + urllib.parse.urlencode({"courseid": cid, "clazzid": clz, "cpi": cpi})
     items: list[dict[str, Any]] = []
+    unparsed = 0
     for li in doc.xpath("//div[contains(@class,'bottomList')]/ul/li"):
         onclick = " ".join(li.xpath(".//*[@onclick]/@onclick"))
         title = norm(li.xpath("string(.//p[contains(@class,'overHidden2')])"))
@@ -1087,7 +1093,9 @@ async def fetch_exams(client: httpx.AsyncClient, course: dict, status: int = 0) 
                 item["durationMin"] = (rel.get(item["examId"]) or {}).get("limitTime")
         if item["examId"]:
             items.append(item)
-    return {"ok": True, "courseId": cid, "items": items}
+        elif title:
+            unparsed += 1
+    return {"ok": True, "courseId": cid, "items": items, "partial": bool(unparsed)}
 
 
 async def fetch_notices(client: httpx.AsyncClient, max_pages: int = 2) -> dict[str, Any]:
@@ -1097,6 +1105,7 @@ async def fetch_notices(client: httpx.AsyncClient, max_pages: int = 2) -> dict[s
     seen: set[str] = set()
     last_id = ""
     has_more = False
+    partial = False
     for _ in range(max(1, max_pages)):
         data = {"type": "0", "notice_type": "0", "lastValue": last_value, "sort": "0"}
         try:
@@ -1105,10 +1114,12 @@ async def fetch_notices(client: httpx.AsyncClient, max_pages: int = 2) -> dict[s
         except Exception:
             if not all_items:
                 return {"ok": False, "items": [], "error": "通知列表解析失败（可能登录已失效）"}
+            partial = True
             break
         if not j.get("status"):
             if not all_items:
                 return {"ok": False, "items": [], "error": str(j.get("msg") or "通知列表请求失败")}
+            partial = True
             break
         nd = j.get("notices") or {}
         arr = nd.get("list") or []
@@ -1140,7 +1151,8 @@ async def fetch_notices(client: httpx.AsyncClient, max_pages: int = 2) -> dict[s
                 "title": x.get("title") or "",
                 "sender": x.get("createrName") or "",
                 "sendTime": x.get("sendTime") or "",
-                "isRead": str(x.get("isread")) in ("1", "True", "true"),
+                "isRead": (True if str(x.get("isread")).lower() in ("1", "true") else
+                           False if str(x.get("isread")).lower() in ("0", "false") else None),
                 "sourceType": x.get("sourceType"),
                 "summary": " ".join(content.split())[:220],
                 "courseName": course_name,
@@ -1152,7 +1164,7 @@ async def fetch_notices(client: httpx.AsyncClient, max_pages: int = 2) -> dict[s
         if not arr or not last_id or not has_more:
             break
         last_value = last_id
-    return {"ok": True, "items": all_items, "lastGetId": last_id, "hasMore": has_more}
+    return {"ok": True, "items": all_items, "lastGetId": last_id, "hasMore": has_more, "partial": partial}
 
 
 async def fetch_notice_detail(client: httpx.AsyncClient, id_code: str) -> dict[str, Any]:

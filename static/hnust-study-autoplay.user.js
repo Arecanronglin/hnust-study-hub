@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         湖科大学习台 · 自动播放助手
 // @namespace    http://127.0.0.1:8792/
-// @version      0.1.0
+// @version      0.2.0
 // @description  学习通章节视频自动播放 / 自动下一节。只模拟点击播放与下一节，不伪造进度、不自动答题。
 // @author       湖科大学习台
-// @match        https://mooc1.chaoxing.com/mooc-ans/mycourse/studentstudy*
-// @match        https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentstudy*
+// @match        https://*.chaoxing.com/*/mycourse/studentstudy*
+// @match        https://*.chaoxing.com/mycourse/studentstudy*
+// @match        https://*.chaoxing.com/ananas/modules/video/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
@@ -15,9 +16,87 @@
 (function () {
   'use strict';
 
-  // 只在最外层章节页运行；视频在同一个域名下的 iframe 里，可以直接访问。
-  if (window.top !== window.self) return;
+  // A real player may be embedded on a different Chaoxing subdomain.
+  // Use narrow, HTTPS-only frame messaging of playback state, never credentials.
+  const CHANNEL = 'hnust-study-playback-v2';
+  function trustedOrigin(origin) {
+    try {
+      const u = new URL(origin);
+      return u.protocol === 'https:' && (u.hostname === 'chaoxing.com' || u.hostname.endsWith('.chaoxing.com'));
+    } catch (_) { return false; }
+  }
+  const frameMode = window.top !== window.self;
+  if (frameMode) {
+    if (/\/ananas\/modules\/video\//.test(location.pathname)) startPlayerFrame();
+    return;
+  }
   if (!/\/mycourse\/studentstudy/.test(location.pathname)) return;
+
+  function videoVisible(video) {
+    try {
+      const view = video.ownerDocument.defaultView;
+      const style = view.getComputedStyle(video);
+      const rect = video.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    } catch (_) { return false; }
+  }
+
+  function chooseRate(video, wanted) {
+    // Respect the official player's available menu. No forced rate/seek overrides.
+    const root = video.closest('.video-js') || video.parentElement;
+    if (!root || Math.abs(video.playbackRate - wanted) < 0.01) return;
+    const menu = root.querySelector('.vjs-playback-rate .vjs-menu, .vjs-playback-rate-menu');
+    if (!menu) return;
+    const choices = [...menu.querySelectorAll('.vjs-menu-item, [role="menuitemradio"], button')];
+    const option = choices.find(el => {
+      const text = (el.textContent || '').replace(/\s/g, '').replace(/[×x倍]$/i, '');
+      return Number(text) === wanted && !el.matches('[disabled], [aria-disabled="true"]');
+    });
+    if (option) option.click();
+  }
+
+  function startPlayerFrame() {
+    // Parent sends controls only after user enables the top-level assistant.
+    const ancestors = location.ancestorOrigins;
+    const topOrigin = ancestors && ancestors.length ? ancestors[ancestors.length - 1] : '';
+    if (!trustedOrigin(topOrigin) || [...ancestors].every(origin => origin === location.origin)) return;
+    let settings = null;
+    let lastPlay = 0, lastRate = 0, controlled = null, rejected = false, lastSettings = 0;
+    function report() {
+      const list = [...document.querySelectorAll('video')].filter(videoVisible);
+      const v = list.find(x => !x.ended) || list[0];
+      window.top.postMessage({ channel: CHANNEL, type: 'player-state', count: list.length,
+        allEnded: list.length > 0 && list.every(x => x.ended), paused: !!(v && v.paused),
+        time: v ? Math.floor(v.currentTime || 0) : 0,
+        duration: v && Number.isFinite(v.duration) ? Math.floor(v.duration) : 0,
+        actualRate: v ? v.playbackRate : 1, rejected }, topOrigin);
+      if (!settings || !settings.enabled || Date.now() - lastSettings > 5000 || !v || settings.pauseForQuiz) {
+        if (controlled && (settings && (!settings.enabled || settings.pauseForQuiz) || Date.now() - lastSettings > 5000)) {
+          try { controlled.pause(); } catch (_) {}
+          controlled = null;
+        }
+        return;
+      }
+      if (v !== controlled) { controlled = v; lastPlay = 0; rejected = false; }
+      if (v.ended) return;
+      v.muted = !!settings.muted;
+      if (Date.now() - lastRate >= 3000) { chooseRate(v, Number(settings.speed) || 1); lastRate = Date.now(); }
+      if (v.paused && Date.now() - lastPlay >= 3000) {
+        lastPlay = Date.now();
+        const play = v.play();
+        if (play && play.catch) play.then(() => { rejected = false; }).catch(() => { rejected = true; });
+      }
+    }
+    window.addEventListener('message', ev => {
+      if (ev.source !== window.top || ev.origin !== topOrigin || ev.data?.channel !== CHANNEL || ev.data?.type !== 'settings') return;
+      settings = ev.data;
+      lastSettings = Date.now();
+      report();
+    });
+    // Heartbeat makes it possible to detect late-loaded or replaced frames.
+    setInterval(report, 1200);
+    report();
+  }
 
   const LS_KEY = 'hnust_autoplay_v1';
   const DEFAULTS = { enabled: false, muted: true, speed: 1.5, autoNext: true, autoHint: true };
@@ -37,6 +116,15 @@
   let noVideoSince = 0;
   let playRejected = false;
   let panel = null;
+  let lastPlayAttempt = 0;
+  let lastRateAttempt = 0;
+  let nextTimer = null;
+  const remotePlayers = new Map();
+  window.addEventListener('message', ev => {
+    if (!trustedOrigin(ev.origin) || ev.source === window || ev.data?.channel !== CHANNEL || ev.data?.type !== 'player-state') return;
+    if (!findPlayerFrame(ev.source)) return;
+    remotePlayers.set(ev.source, { ...ev.data, origin: ev.origin, at: Date.now() });
+  });
 
   function loadCfg() {
     try {
@@ -68,6 +156,7 @@
       let frames = [];
       try { frames = docs[i].querySelectorAll('iframe'); } catch (e) { continue; }
       for (const f of frames) {
+        if (!isVisible(f)) continue;
         try {
           const cd = f.contentDocument;
           if (cd && docs.indexOf(cd) === -1) docs.push(cd);
@@ -77,23 +166,40 @@
     return docs;
   }
 
-  function findVideo() {
-    const docs = collectDocs();
-    let fallback = null;
-    for (const d of docs) {
-      let vids = [];
-      try { vids = d.querySelectorAll('video'); } catch (e) { continue; }
-      for (const v of vids) {
-        if (!fallback) fallback = v;
-        try {
-          if (v.offsetWidth > 0 || v.offsetHeight > 0) {
-            currentDoc = d;
-            return v;
-          }
-        } catch (e) { /* ignore */ }
+  function findPlayerFrame(source) {
+    for (const d of collectDocs()) {
+      for (const frame of d.querySelectorAll('iframe')) {
+        if (isVisible(frame) && frame.contentWindow === source) return frame;
       }
     }
-    return fallback;
+    return null;
+  }
+
+  function findVideos() {
+    return collectDocs().flatMap(d => {
+      try { return [...d.querySelectorAll('video')].filter(videoVisible); }
+      catch (_) { return []; }
+    });
+  }
+
+  function findVideo() {
+    const videos = findVideos();
+    const v = videos.find(video => !video.ended) || videos[0] || null;
+    if (v) currentDoc = v.ownerDocument;
+    return v;
+  }
+
+  function syncRemotePlayers() {
+    const live = [];
+    for (const [source, state] of remotePlayers) {
+      if (Date.now() - state.at > 4500 || !findPlayerFrame(source)) { remotePlayers.delete(source); continue; }
+      try {
+        source.postMessage({ channel: CHANNEL, type: 'settings', enabled: !!cfg.enabled && !document.hidden,
+          muted: !!cfg.muted, speed: Number(cfg.speed) || 1, pauseForQuiz: !!currentQuizKey }, state.origin);
+      } catch (_) { remotePlayers.delete(source); continue; }
+      if (state.count > 0) live.push(state);
+    }
+    return live;
   }
 
   function clickVideoTab() {
@@ -140,8 +246,16 @@
     if (idx < 0) idx = items.findIndex((x) => x.classList && x.classList.contains('posCatalog_active'));
     const next = idx >= 0 ? items[idx + 1] : null;
     if (!next) {
-      setStatus('已经是目录最后一节，自动播放结束。', 'ok');
       setEnabled(false);
+      setStatus('已经是目录最后一节，自动播放结束。', 'ok');
+      return;
+    }
+    const active = idx >= 0 ? items[idx] : null;
+    const practicePending = active && active.querySelector('.catalog_points_yi');
+    const completed = active && active.querySelector('.icon_yiwanc, .icon_Completed');
+    const locked = /未解锁|暂未开放/.test(next.textContent || '') || next.querySelector('[class*="lock"]');
+    if (!completed || (practicePending && /[1-9]/.test(practicePending.textContent || '')) || locked) {
+      setStatus('未确认当前章节全部任务点完成，或者下一节未开放。请在官方页面确认后手动切换。', 'warn');
       return;
     }
     lastNextClick = now;
@@ -166,13 +280,21 @@
   }
 
   function onVideoEnded() {
-    if (!cfg.enabled || endedHandled) return;
+    if (!cfg.enabled || endedHandled || currentQuizKey) return;
+    const videos = findVideos();
+    const remotes = [...remotePlayers.values()].filter(x => Date.now() - x.at < 4500 && x.count > 0);
+    if (videos.some(v => !v.ended) || remotes.some(x => !x.allEnded)) return;
     endedHandled = true;
-    if (cfg.autoNext) {
-      setStatus('本节视频已播完，2 秒后自动进入下一节…', 'ok');
-      setTimeout(() => { if (cfg.enabled) goNextChapter(); }, 2200);
+    // Multi-frame pages are ambiguous; let the learner verify all official task points.
+    if (cfg.autoNext && remotes.length === 0 && videos.length === 1) {
+      const chapter = currentChapterId(), href = location.href;
+      setStatus('视频真实播放结束，检查后进入下一节…', 'ok');
+      nextTimer = setTimeout(() => {
+        if (cfg.enabled && !document.hidden && href === location.href && chapter === currentChapterId() &&
+            !currentQuizKey && !findQuizText() && findVideos().length === 1 && findVideos()[0].ended) goNextChapter();
+      }, 2200);
     } else {
-      setStatus('本节视频已播完（自动下一节已关）。', 'ok');
+      setStatus('视频播放结束。请确认平台任务点状态，再手动选择下一节。', 'ok');
     }
   }
 
@@ -181,7 +303,7 @@
   function isVisible(el) {
     try {
       if (!el) return false;
-      var s = window.getComputedStyle(el);
+      var s = el.ownerDocument.defaultView.getComputedStyle(el);
       if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
       var r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
@@ -229,6 +351,7 @@
       try { els = docs[k].querySelectorAll('[class*="question"],[id*="question"],[class*="exam"],[id*="exam"],[class*="quiz"],[class*="timu"],[class*="subject"],[class*="pop"]'); } catch (e) { els = []; }
       for (var m = 0; m < els.length; m++) {
         var el = els[m];
+        if (panel && panel.contains(el)) continue;
         if (!isVisible(el)) continue;
         var txt = '';
         try { txt = (el.innerText || '').trim(); } catch (e) { continue; }
@@ -336,7 +459,7 @@
     var t = findQuizText();
     if (t) {
       var key = t.slice(0, 240);
-      if (key === dismissedQuizKey) return;
+      if (key === dismissedQuizKey) { currentQuizKey = key; return; }
       if (key !== currentQuizKey) showQuiz(t, false);
     } else {
       if (currentQuizKey) {
@@ -356,14 +479,23 @@
   function tick() {
     if (!cfg.enabled) return;
     checkQuiz();
+    const remote = syncRemotePlayers();
+    if (document.hidden) return; // respect foreground and platform visibility rules
     const v = findVideo();
     if (currentQuizKey) {
       try { if (v && !v.paused) v.pause(); } catch (e) { /* ignore */ }
       return;
     }
     if (!v) {
+      if (remote.length) {
+        noVideoSince = 0;
+        if (remote.every(x => x.allEnded)) { onVideoEnded(); return; }
+        const r = remote.find(x => !x.allEnded) || remote[0];
+        setStatus(r.rejected ? '嵌入播放器等待手动点击播放；请点一下视频。' :
+          `嵌入播放器 · ${r.paused ? '等待播放' : '播放中'} ${r.time}s / ${r.duration || '?'}s · 实际 ${r.actualRate}×`);
+        return;
+      }
       if (endedHandled && cfg.autoNext) {
-        setStatus('本节已播完，等待进入下一节…', 'ok');
         return;
       }
       if (!noVideoSince) noVideoSince = Date.now();
@@ -373,13 +505,13 @@
         else setStatus('正在寻找视频…');
         return;
       }
-      if (elapsed < 12000) {
+      if (elapsed < 30000) {
         clickVideoTab();
         setStatus('等待视频加载…（如果是章节测验 / 无视频章节，请手动切换）');
         return;
       }
-      setStatus('本页 12 秒内没找到视频，已暂停。可手动切到下一节，或点「停止」后再开。', 'warn');
       setEnabled(false);
+      setStatus('30 秒内未找到可见播放器。请确认已进入视频页、脚本管理器允许在学习通和嵌入页面运行，再点重试。', 'warn');
       return;
     }
     noVideoSince = 0;
@@ -389,33 +521,29 @@
       endedHandled = false;
       playRejected = false;
       nextAttempts = 0;
+      lastPlayAttempt = 0;
+      lastRateAttempt = 0;
       try {
-        v.addEventListener('ended', onVideoEnded);
-        v.addEventListener('timeupdate', () => {
-          if (!cfg.enabled) return;
-          try {
-            if (v.duration && isFinite(v.duration) && v.currentTime >= v.duration - 0.35) onVideoEnded();
-          } catch (e) { /* ignore */ }
-        });
+        v.addEventListener('ended', onVideoEnded, { once: true });
       } catch (e) { /* ignore */ }
     }
 
     try {
-      if (!v.paused) {
-        if (v.muted !== !!cfg.muted) v.muted = !!cfg.muted;
-        if (Math.abs((v.playbackRate || 1) - Number(cfg.speed)) > 0.01) v.playbackRate = Number(cfg.speed);
+      if (v.muted !== !!cfg.muted) v.muted = !!cfg.muted;
+      if (Date.now() - lastRateAttempt >= 3000) {
+        chooseRate(v, Number(cfg.speed) || 1);
+        lastRateAttempt = Date.now();
       }
       if (v.ended) {
         onVideoEnded();
-      } else if (v.paused) {
-        v.muted = !!cfg.muted;
-        v.playbackRate = Number(cfg.speed) || 1.5;
+      } else if (v.paused && Date.now() - lastPlayAttempt >= 3000) {
+        lastPlayAttempt = Date.now();
         const p = v.play();
         if (p && typeof p.catch === 'function') {
-          p.catch((err) => {
+          p.then(() => { playRejected = false; }).catch(() => {
             if (!playRejected) {
               playRejected = true;
-              setStatus('浏览器拦截了自动播放：请点一下页面空白处，或勾选「静音」。', 'warn');
+              setStatus('浏览器或播放器未允许自动播放：请手动点一次播放。', 'warn');
             }
           });
         }
@@ -424,7 +552,7 @@
       const dur = isFinite(v.duration) ? Math.floor(v.duration || 0) : 0;
       const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
       if (!v.paused) {
-        setStatus(dur ? `播放中 ${fmt(cur)} / ${fmt(dur)} · ${cfg.speed}×${cfg.muted ? ' · 静音' : ''}` : `播放中 · ${cfg.speed}×`);
+        setStatus(dur ? `播放中 ${fmt(cur)} / ${fmt(dur)} · ${v.playbackRate}×（实际）${cfg.muted ? ' · 静音' : ''}` : `播放中 · ${v.playbackRate}×（实际）`);
       }
     } catch (e) {
       setStatus('操作播放器失败：' + (e && e.message ? e.message : e), 'warn');
@@ -443,6 +571,8 @@
 
   function stop() {
     if (timer) { clearInterval(timer); timer = null; }
+    clearTimeout(nextTimer); nextTimer = null;
+    syncRemotePlayers();
     try {
       if (currentVideo && !currentVideo.paused) currentVideo.pause();
     } catch (e) { /* ignore */ }
@@ -516,7 +646,7 @@
     panel.querySelector('[data-hp-speed]').addEventListener('change', (ev) => {
       cfg.speed = Number(ev.target.value) || 1.5;
       saveCfg();
-      try { if (currentVideo) currentVideo.playbackRate = cfg.speed; } catch (e) { /* ignore */ }
+      try { if (currentVideo) chooseRate(currentVideo, cfg.speed); syncRemotePlayers(); } catch (e) { /* ignore */ }
     });
     panel.querySelector('[data-hp-mute]').addEventListener('change', (ev) => {
       cfg.muted = !!ev.target.checked;
@@ -541,7 +671,7 @@
       if (currentQuizKey) dismissedQuizKey = currentQuizKey;
       currentQuizKey = '';
       hideQuiz();
-      if (cfg.enabled) setStatus('已忽略本题，继续播放。');
+      if (cfg.enabled) setStatus('已隐藏提示；请先完成平台弹题，之后才继续播放。');
     });
     panel.querySelector('[data-hp-manual-ask]').addEventListener('click', () => {
       var ta = panel.querySelector('[data-hp-manual-input]');
@@ -559,11 +689,14 @@
   buildPanel();
 
   // 单页切换（不刷新页面）时重置状态
-  let lastHref = location.href;
+  let lastHref = location.href + '|' + currentChapterId();
   setInterval(() => {
-    if (location.href !== lastHref) {
-      lastHref = location.href;
+    const chapterKey = location.href + '|' + currentChapterId();
+    if (chapterKey !== lastHref) {
+      lastHref = chapterKey;
+      clearTimeout(nextTimer); nextTimer = null;
       currentVideo = null;
+      remotePlayers.clear();
       endedHandled = false;
       lastTabClick = 0;
       lastNextClick = 0;

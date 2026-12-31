@@ -201,43 +201,51 @@ async def fetch_hnust() -> dict:
         "ok": False,
     }
     errors: list[str] = []
+    failed: list[str] = []
+    cached = load_cache() or {}
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    source_times = dict(cached.get("sourceUpdatedAt") or {})
+    # Older caches don't have per-source timestamps.
+    if cached.get("updatedAt") and not source_times:
+        source_times = {"www": cached["updatedAt"], "jwc": cached["updatedAt"]}
     async with httpx.AsyncClient(headers=HEADERS, timeout=httpx.Timeout(20.0, connect=10.0), follow_redirects=True) as client:
-        www_page = None
-        jwc_page = None
-        www_r, jwc_r = await asyncio.gather(
+        responses = await asyncio.gather(
             _fetch(client, WWW), _fetch(client, JWC), return_exceptions=True
         )
-        if isinstance(www_r, str):
-            www_page = www_r
-            try:
-                result.update(parse_www(www_r))
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"官网解析失败: {type(e).__name__}")
-        else:
-            errors.append(f"官网抓取失败: {type(www_r).__name__}")
-        if isinstance(jwc_r, str):
-            jwc_page = jwc_r
-            try:
-                j = parse_jwc(jwc_r)
-                result["jwcNotices"] = j["jwcNotices"]
-                if j["services"]:
-                    result["services"] = j["services"]
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"本科生院解析失败: {type(e).__name__}")
-        else:
-            errors.append(f"本科生院抓取失败: {type(jwc_r).__name__}")
+    for name, payload, parser, fields in [
+        ("www", responses[0], parse_www, ("news", "notices", "lectures")),
+        ("jwc", responses[1], parse_jwc, ("jwcNotices", "services")),
+    ]:
+        try:
+            if not isinstance(payload, str):
+                raise ValueError(type(payload).__name__)
+            parsed = parser(payload)
+            # The campus front pages normally contain public news or services.
+            # An empty parse after HTML changes/captcha isn't evidence of no news.
+            if not any(parsed.get(field) for field in fields):
+                raise ValueError("未识别到资讯结构")
+            for field in fields:
+                if field == "services" and not parsed.get(field):
+                    result[field] = cached.get(field) or result[field]
+                else:
+                    result[field] = parsed.get(field, [])
+            source_times[name] = stamp
+        except Exception as exc:
+            failed.append(name)
+            errors.append(("官网" if name == "www" else "本科生院") + "读取失败: " + str(exc)[:80])
+            for field in fields:
+                if field in cached:
+                    result[field] = cached[field]
 
-    # 如果两个站都失败，尽量读缓存
-    if not www_page and not jwc_page:
-        cached = load_cache()
-        if cached:
-            cached["stale"] = True
-            return cached
-    result["updatedAt"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-    result["ok"] = True
+    result["updatedAt"] = stamp if len(failed) < 2 else cached.get("updatedAt", "")
+    result["sourceUpdatedAt"] = source_times
+    result["stale"] = bool(failed)
+    result["staleSources"] = failed
+    result["ok"] = True  # static links/cache are still usable even while offline
     if errors:
         result["errors"] = errors
-    save_cache(result)
+    if len(failed) < 2:
+        save_cache(result)
     return result
 
 
@@ -253,6 +261,8 @@ def load_cache() -> dict | None:
 def save_cache(data: dict) -> None:
     try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CACHE_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = CACHE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(CACHE_FILE)
     except Exception:
         pass

@@ -8,6 +8,28 @@
 
 本项目是 **北京大学 All in One 改**：在开源项目 [PKU-All-in-One](https://github.com/Suiseiseki-2016/PKU-All-in-One)（北京大学教学网学习工作台，MIT 协议）的基础上，沿用其纯本地、自备 API Key 的思路，把北大 IAAA 登录与 Blackboard 取数换成了 **湖南科大公开页面抓取 + 学习通 / 知到学生端扫码登录与课程接口**，界面与交互按湖科大重做；并新增了湖科大校内系统入口、首页快捷跳转、刷课助手与「联系我」页。
 
+## 开发分支预览（未发布）
+
+本分支用于开发与验收，不是已发布版本，稳定版下载链接保持 v1.4.0。
+
+- 登录首页优先展示学习通跨课程的待交作业、考试和近期未读通知；部分失败、未知状态、分页限制有明确提示。知到、雨课堂和融合门户待办暂未验证，不显示为零。
+- 我的计划：不登录也可添加个人待办、可选截止时间、完成/恢复/删除；数据存于本机 `data/personal_tasks.json`，无云同步。
+- 课程详情页支持手动强制刷新、缓存过期后重读与回到页面更新；账号切换清理前端额外数据。
+- 资料页仅启用已检测到且大小匹配的文件链接，提供缺失提示与原站/导入指引；无需自动下载。
+- 播放辅助脚本 v0.2 开发版拓宽学习通章节和视频 iframe 的兼容范围，只使用播放器实际支持的速度，未确认平台任务点完成时不自动切章。真实账号尚待验收。
+- 保留原始 9 个导航与既有功能、松柏绿/香槟金/米白视觉。仅基础 HTTP 客户端新增轻量 SOCKS 代理支持，无重型依赖。
+
+审查依据及路线见 [docs/PROJECT_REVIEW.md](docs/PROJECT_REVIEW.md)。本地开发验证（Python 3.11–3.13）：
+
+```bash
+python -m unittest discover -s tests -v
+python -m playwright install chromium
+python tests/browser_smoke.py
+python tests/playback_smoke.py
+```
+
+浏览器测试使用模拟平台数据，不登录真实账号、不调用 AI 模型或课程接口。Windows 实机、真实扫码及真课播放器需要单独验收。可用环境变量 `HNUST_TEST_CHROMIUM` 指定本机已有 Chromium 可执行文件。
+
 ---
 
 ## 一、现在能做什么
