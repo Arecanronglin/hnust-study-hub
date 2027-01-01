@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 from server import app
 
@@ -23,3 +24,11 @@ class LocalSecurityTests(unittest.TestCase):
             "Access-Control-Request-Headers": "content-type"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "https://mooc1.chaoxing.com")
+
+    def test_userscript_tracks_local_port_without_namespace_change(self):
+        with patch("server.PORT", 8793):
+            resp = self.client.get("/static/hnust-study-autoplay.user.js")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("http://127.0.0.1:8793/api/ai/hint", resp.text)
+            self.assertIn("// @namespace    http://127.0.0.1:8792/", resp.text)
+            self.assertEqual(resp.headers["Cache-Control"], "no-store")

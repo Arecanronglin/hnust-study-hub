@@ -751,6 +751,17 @@ async def favicon():
     return FileResponse(STATIC / "img" / "hnust-logo.svg")
 
 
+@app.get("/static/hnust-study-autoplay.user.js")
+async def player_userscript():
+    # The namespace is stable across updates. Only the local AI endpoint follows PORT.
+    script = (STATIC / "hnust-study-autoplay.user.js").read_text(encoding="utf-8")
+    script = script.replace(
+        "http://127.0.0.1:8792/api/ai/hint",
+        f"http://127.0.0.1:{PORT}/api/ai/hint",
+    )
+    return Response(script, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
 

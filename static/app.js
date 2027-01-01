@@ -1933,23 +1933,23 @@ function studyHtml() {
     </div>
   </section>
   <section class="section wrap" style="padding-top:26px;padding-bottom:76px">
-    <div class="study-warn">${icon('flag')}<div><strong>先把话说在前面：</strong>这个脚本只替你点「视频 → 播放 → 下一节」，<b>不伪造进度、不自动提交答案、不碰考试</b>；平台规则禁止刷课，自动化操作有被风控 / 封号的风险，用不用、怎么用请自己判断。遇到弹题，脚本会暂停并让 AI 给「提示」，<b>选哪个、交不交还是你自己点</b>；验证码 / 章节测验请手动处理。</div></div>
+    <div class="study-warn">${icon('flag')}<div><strong>请先确认课程规则。</strong>自动练习会把弹题文字发给已配置的模型，并在原页点击选项和提交，可能产生费用或答错。仅在允许自动操作的非计分视频练习中开启。考试、作业、章节测验、验证或不确定的题目请自行处理。</div></div>
     <div class="study-grid">
       <div class="panel study-card">
-        <div class="study-card-head"><div class="panel-title">${icon('play')} 自动播放脚本</div><span class="pill pill-green">学习通 · v0.2（开发）</span></div>
+        <div class="study-card-head"><div class="panel-title">${icon('play')} 自动播放脚本</div><span class="pill pill-green">学习通 · v0.3（预发行）</span></div>
         <ol class="study-steps">
           <li><b>1</b><span>给 Edge 安装 <a href="https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd" target="_blank" rel="noopener">篡改猴（Tampermonkey）</a> 扩展；已经有油猴 / 脚本管理器也行。</span></li>
           <li><b>2</b><span>点下面「下载脚本」；在篡改猴管理面板 →「添加新脚本」→ 粘贴脚本 → 保存。也可以点「复制脚本」再粘贴。</span></li>
-          <li><b>3</b><span>打开学习通任意课程的章节页（<code>mooc1.chaoxing.com/…/studentstudy…</code>），右下角会出现「湖科大 · 自动播放」小面板。</span></li>
-          <li><b>4</b><span>打开面板里的开关：它会识别正常与跨域嵌入播放器，自动开始真实播放；只有确认官方任务点完成才尝试下一节，其他情况提示手动处理。倍速以播放器实际允许的档位为准。</span></li>
-          <li><b>5</b><span><b>弹题 AI 提示</b>：检测到弹题会暂停视频，把题目发给「模型 API 设置」里的模型，显示「建议答案 + 解析」；<b>不会自动选择/提交</b>，你确认后自己点。面板里可关「弹题AI」，也支持「手动粘贴题目问 AI」。</span></li>
+          <li><b>3</b><span>打开学习通课程的视频章节，刷新后确认右下角出现「湖科大 · 视频连播」。请只保留一个助手版本。</span></li>
+          <li><b>4</b><span>保持此页在前台，开启「自动下一节」，点「自动播放」。同一节有多个视频时依次播放，等目录显示本节任务点完成后再切章。倍速以官方菜单为准。</span></li>
+          <li><b>5</b><span>默认「AI 只提示」。按需切换为「暂停等我」或「AI 选择并提交」。自动练习仅适配能准确识别的文字单选、多选和判断题。保留学习台运行，先在下方配置模型。切换到手动或停止会取消未执行的步骤。</span></li>
         </ol>
         <div class="study-actions">
           <a class="btn btn-dark btn-sm" href="/static/hnust-study-autoplay.user.js" download="hnust-study-autoplay.user.js">${icon('arrow', 'ic-sm')} 下载脚本</a>
           <button class="btn btn-outline btn-sm" type="button" data-action="copy-userscript">${icon('copy', 'ic-sm')} 复制脚本</button>
           <span class="study-tip-inline">只操作学习通章节页 · 不发送任何密码</span>
         </div>
-        <p class="study-tip">${icon('refresh', 'ic-sm')} <b>脚本不生效？</b> 先确认已更新为 v0.2、脚本管理器已授予学习通网站权限，并停用旧版和其他重复脚本；在官方章节视频页刷新。看到「嵌入播放器」表示已识别跨域视频。验证码、权限限制或不支持的播放器仍需手动处理。当前开发版尚未使用真实账号验证。</p>
+        <p class="study-tip">${icon('refresh', 'ic-sm')} <b>脚本不生效？</b> 先确认已更新为 v0.3、脚本管理器已授予学习通网站权限，并停用旧版和其他重复脚本；在官方章节视频页刷新。看到「嵌入播放器」表示已识别跨域视频。验证码、权限限制或不支持的播放器仍需手动处理。当前开发版尚未使用真实账号验证。</p>
         <p class="study-tip">${icon('book', 'ic-sm')} 知到的视频目录与完成度已经接在「知到课程」里了；自动播放脚本目前只针对学习通，知到暂不自动播放。</p>
       </div>
       <div class="panel study-card">
